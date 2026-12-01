@@ -122,7 +122,8 @@ const M = (() => {
     };
     let guessed = 0;
     for (const c of chains.keys()) if (!expiries.has(c)) { const g = guessExpiry(c); if (g) { expiries.set(c, g); guessed++; } }
-    const list = [...chains.keys()].filter(c => expiries.has(c) && expiries.get(c) >= dataDate).map(c => {
+    // 到期日當天收盤後即已結算，只列出尚未到期的契約
+    const list = [...chains.keys()].filter(c => expiries.has(c) && expiries.get(c) > dataDate).map(c => {
       const exp = expiries.get(c);
       let kind = '月選';
       if (/W\d/.test(c)) kind = '週三週選'; else if (/F\d/.test(c)) kind = '週五週選';
@@ -219,8 +220,8 @@ const M = (() => {
   }
 
   // ---------- 技術綜合分數 ----------
-  function techScore(bars, ind, ch) {
-    const i = bars.length - 1, c = ind.C[i];
+  function techScore(bars, ind, ch, iAt) {   // iAt：回測用的歷史位置（預設最新一天）
+    const i = iAt == null ? bars.length - 1 : iAt, c = ind.C[i];
     const parts = [];
     const sgn = x => x > 0 ? 1 : x < 0 ? -1 : 0;
     // 1. 趨勢
@@ -267,7 +268,7 @@ const M = (() => {
     if (ch.foreignOpt) { chip += Math.tanh((ch.foreignOpt.callNetVal - ch.foreignOpt.putNetVal) / 1.5e6); cn++; }
     const p = ch.pcr && ch.pcr.length ? ch.pcr[ch.pcr.length - 1] : null;
     if (p) { chip += clamp((p.oiR - 100) / 40, -1, 1); cn++; }  // 台灣慣例：P/C OI 比高→賣 Put 支撐強→偏多
-    parts.push({ key: 'chip', name: '籌碼面', w: 0.15, s: cn ? chip / cn : 0 });
+    if (cn) parts.push({ key: 'chip', name: '籌碼面', w: 0.15, s: chip / cn });  // 無籌碼資料（回測）時不納入
     const score = parts.reduce((s, x) => s + x.w * x.s, 0) / parts.reduce((s, x) => s + x.w, 0);
     return { score, parts, pb };
   }
@@ -348,5 +349,65 @@ const M = (() => {
     return { F, n, s, drift, S, p, below, above, between, eCall, ePut, quant, samples: z.length, median: quant(0.5) };
   }
 
-  return { num, clamp, ymd, toDate, fmtDate, N, isTradingDay, addHolidays, tradingDaysBetween, parseFutures, parseOptions, indicators, swings, chips, techScore, black, impliedVol, impliedForward, smile, buildDistribution, stdev };
+  // ---------- 市場隱含（風險中立）分布：由波動率微笑推得 ----------
+  // P(S_T > X) = −∂C/∂K = N(d2) − F·φ(d1)·√T·σ'(X)（含 skew 修正的數位選擇權價格；r≈0）
+  // 以加權最小平方法把波動率微笑擬合成 log-moneyness 的三次多項式（平滑，讓 σ'(K) 連續、密度不鋸齒）
+  function smoothSmile(sm, F, T) {
+    const a0 = sm.atm > 0 ? sm.atm : 0.3, band = Math.max(0.03, 3.5 * a0 * Math.sqrt(T));
+    const pts = sm.pts.map(p => ({ x: Math.log(p.k / F), y: p.iv })).filter(p => Math.abs(p.x) <= band);
+    if (pts.length < 6) return null;
+    const deg = pts.length >= 10 ? 3 : 2, m = deg + 1, A = Array.from({ length: m }, () => new Array(m + 1).fill(0));
+    const wid = band / 1.6;
+    for (const p of pts) {
+      const w = Math.exp(-0.5 * (p.x / wid) ** 2), pw = Array.from({ length: m }, (_, i) => p.x ** i);
+      for (let i = 0; i < m; i++) { for (let j = 0; j < m; j++) A[i][j] += w * pw[i] * pw[j]; A[i][m] += w * pw[i] * p.y; }
+    }
+    for (let c = 0; c < m; c++) {   // 高斯消去
+      let piv = c; for (let r = c + 1; r < m; r++) if (Math.abs(A[r][c]) > Math.abs(A[piv][c])) piv = r;
+      [A[c], A[piv]] = [A[piv], A[c]]; if (Math.abs(A[c][c]) < 1e-14) return null;
+      for (let r = 0; r < m; r++) if (r !== c) { const f = A[r][c] / A[c][c]; for (let k = c; k <= m; k++) A[r][k] -= f * A[c][k]; }
+    }
+    const coef = A.map((row, i) => row[m] / row[i]);
+    const xs = pts.map(p => p.x), xmin = Math.min(...xs), xmax = Math.max(...xs);
+    const poly = x => coef.reduce((s, c, i) => s + c * x ** i, 0);
+    return K => { const x = Math.min(xmax, Math.max(xmin, Math.log(K / F))); return Math.max(0.03, poly(x)); };   // 範圍外持平外插
+  }
+
+  // 波動率微笑樣條：IV 點先做 1-2-1 輕度平滑，再以 Catmull-Rom（一階導數連續）插值，貼近每檔實際 IV
+  function smileSpline(sm, F, passes = 1) {
+    let P = sm.pts.map(p => ({ x: Math.log(p.k / F), y: p.iv })).sort((a, b) => a.x - b.x);
+    if (P.length < 4) return null;
+    for (let s = 0; s < passes; s++) P = P.map((p, i) => (i === 0 || i === P.length - 1) ? p : { x: p.x, y: 0.25 * P[i - 1].y + 0.5 * p.y + 0.25 * P[i + 1].y });
+    const n = P.length, m = P.map((p, i) => i === 0 ? (P[1].y - p.y) / (P[1].x - p.x) : i === n - 1 ? (p.y - P[n - 2].y) / (p.x - P[n - 2].x) : (P[i + 1].y - P[i - 1].y) / (P[i + 1].x - P[i - 1].x));
+    return K => {
+      const x = Math.log(K / F);
+      if (x <= P[0].x) return P[0].y; if (x >= P[n - 1].x) return P[n - 1].y;
+      let i = 1; while (P[i].x < x) i++;
+      const a = P[i - 1], b = P[i], h = b.x - a.x, t = (x - a.x) / h, t2 = t * t, t3 = t2 * t;
+      return Math.max(0.03, (2 * t3 - 3 * t2 + 1) * a.y + (t3 - 2 * t2 + t) * h * m[i - 1] + (-2 * t3 + 3 * t2) * b.y + (t3 - t2) * h * m[i]);
+    };
+  }
+
+  function marketDist(F, T, sm, _S, sigFallback, method) {
+    // 預設用加權三次多項式：實測 9 個契約重現結算價誤差 1.3～3.7%，且分布平滑；樣條會放大結算價四捨五入的雜訊（誤差 1.1～5.5%、粗糙度高 100 倍）
+    const fit = method === 'spline' ? (smileSpline(sm, F, 1) || smoothSmile(sm, F, T)) : smoothSmile(sm, F, T);
+    // 自建細網格（±10σ、2001 點），避免與模型分布共用較粗網格造成積分誤差
+    const s0 = (sm.atm > 0 ? sm.atm : sigFallback) * Math.sqrt(T), GG = 2001;
+    const S = Array.from({ length: GG }, (_, j) => F * Math.exp(-10 * s0 + j * 20 * s0 / (GG - 1)));
+    const sigAt = x => { const v = fit ? fit(x) : sm.at(x); return v > 0 ? v : (sm.atm > 0 ? sm.atm : sigFallback); };
+    const rawAbove = X => {
+      const s = sigAt(X), v = s * Math.sqrt(T), d1 = (Math.log(F / X) + v * v / 2) / v, d2 = d1 - v;
+      const h = X * 0.004, ds = (sigAt(X + h) - sigAt(X - h)) / (2 * h);
+      return clamp(N(d2) - F * Math.exp(-d1 * d1 / 2) / Math.sqrt(2 * Math.PI) * Math.sqrt(T) * ds, 0, 1);
+    };
+    const G = S.length, cdf = new Array(G);
+    let prev = 0;
+    for (let j = 0; j < G; j++) { prev = Math.max(prev, Math.min(1, 1 - rawAbove(S[j]))); cdf[j] = prev; }   // 強制 CDF 單調
+    const p = cdf.map((c, j) => j ? c - cdf[j - 1] : c); p[G - 1] += 1 - cdf[G - 1];
+    const x0 = Math.log(S[0] / F), dx = Math.log(S[1] / S[0]);
+    const below = X => { if (!(X > 0)) return 0; const f = (Math.log(X / F) - x0) / dx; if (f <= 0) return 0; if (f >= G - 1) return 1; const j = Math.floor(f), w = f - j; return cdf[j] * (1 - w) + cdf[j + 1] * w; };
+    return { F, S, p, below, above: X => 1 - below(X), between: (a, b) => below(b) - below(a) };
+  }
+
+  return { num, clamp, ymd, toDate, fmtDate, N, isTradingDay, addHolidays, marketDist, tradingDaysBetween, parseFutures, parseOptions, indicators, swings, chips, techScore, black, impliedVol, impliedForward, smile, buildDistribution, stdev };
 })();

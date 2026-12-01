@@ -38,6 +38,7 @@
       S.bars = M.parseFutures(S.raw.futCsv, S.raw.futDay);
       if (S.bars.length < 70) throw new Error('台指期歷史資料不足（' + S.bars.length + ' 天）');
       S.ind = M.indicators(S.bars);
+      Object.keys(S).filter(k => /^(bt|cal)\d+$/.test(k)).forEach(k => delete S[k]);   // 資料更新後清除回測快取
       S.holCount = (S.raw.holidays || []).length;
       M.addHolidays(S.raw.holidays);   // 證交所官方休市日（須在計算到期日/交易日前載入）
       S.opts = M.parseOptions(S.raw.opt, S.raw.deltaCsv);
@@ -92,11 +93,16 @@
     const sm = M.smile(strikes, F, T);
     const hvA = ind.hv20[L] * Math.sqrt(252), hv60A = ind.hvAt(L, 60) * Math.sqrt(252), pkA = ind.parkVol(L, 20) * Math.sqrt(252);
     const wS = Math.min(1, 20 / n), hvUse = hv60A > 0 ? wS * hvA + (1 - wS) * hv60A : hvA;
-    const ws = [[sm.atm, 0.5], [hvUse, 0.25], [pkA, 0.25]].filter(x => x[0] > 0);
+    // 波動率＝ATM IV 50% ＋ 校正後 HV 50%。
+    // 不採用 Parkinson 高低價波動：只含日盤高低、不含夜盤跳空，回測低估實際波動約 1.8 倍。
+    // HV 乘上「歷史預估誤差校正係數」cal.c（過去一年 HV 對實際 n 日波動的 RMS 誤差）。
+    const cal = hvCalib(Math.min(20, Math.max(1, n)));
+    const hvCal = hvUse * cal.c;
+    const ws = [[sm.atm, 0.5], [hvCal, 0.5]].filter(x => x[0] > 0);
     const sigA = ws.reduce((s, x) => s + x[0] * x[1], 0) / ws.reduce((s, x) => s + x[1], 0);
     const dist = M.buildDistribution({ F, n, sigD: sigA / Math.sqrt(252), score: S.ts.score, ind });
     const sigK = k => { const v = sm.at(k); return v > 0 ? v : (sm.atm > 0 ? sm.atm : sigA); };
-    const mAbove = (X, k) => { if (!(X > 0)) return 1; const s = sigK(k) * Math.sqrt(T); return M.N((Math.log(F / X) - s * s / 2) / s); };
+    const mkt = M.marketDist(F, T, sm, dist.S, sigA);   // 市場隱含分布（含波動率微笑 skew 修正）
     let callWall = null, putWall = null;
     const wR = Math.max(0.03, Math.min(3 * dist.s, 0.10)), wLo = F * (1 - wR), wHi = F * (1 + wR);
     for (const s of strikes) {
@@ -122,8 +128,8 @@
       return {
         k, s, cp, pp,
         scW: def === 'otm' ? dist.below(k) : dist.below(k + cp), spW: def === 'otm' ? dist.above(k) : dist.above(k - pp),
-        scM: def === 'otm' ? 1 - mAbove(k, k) : 1 - mAbove(k + cp, k), spM: def === 'otm' ? mAbove(k, k) : mAbove(k - pp, k),
-        bcW: dist.above(k + cp), bpW: dist.below(k - pp), bcM: mAbove(k + cp, k), bpM: 1 - mAbove(k - pp, k),
+        scM: def === 'otm' ? mkt.below(k) : mkt.below(k + cp), spM: def === 'otm' ? mkt.above(k) : mkt.above(k - pp),
+        bcW: dist.above(k + cp), bpW: dist.below(k - pp), bcM: mkt.above(k + cp), bpM: mkt.below(k - pp),
         scEV: cp - dist.eCall(k), spEV: pp - dist.ePut(k), otmC: dist.below(k), otmP: dist.above(k)
       };
     });
@@ -148,7 +154,7 @@
     const res = S.sw.hi.filter(x => x.p > last).sort((a, b) => a.p - b.p).slice(0, 2);
     const sup = S.sw.lo.filter(x => x.p < last).sort((a, b) => b.p - a.p).slice(0, 2);
     const basisAdj = F - bars[L].c;   // 選定契約遠期價 − 近月期貨價
-    return { c, n, T, F, sm, hvA, hv60A, pkA, sigA, dist, rows, callWall, putWall, maxPain, def, target, spC, scC, spEVok: spP.evOk, scEVok: scP.evOk, ic, res, sup, basisAdj, dataDate, mAbove };
+    return { c, n, T, F, sm, hvA, hv60A, pkA, sigA, cal, hvUse, hvCal, dist, rows, callWall, putWall, maxPain, def, target, spC, scC, spEVok: spP.evOk, scEVok: scP.evOk, ic, res, sup, basisAdj, dataDate, mkt };
   }
 
   function render() {
@@ -173,7 +179,7 @@
       Charts.drawOI($('chartOI'), R.c.strikes.filter(s => s.k >= lo && s.k <= hi), R.F, {
         maxPain: R.maxPain, callWall: R.callWall && R.callWall.k, callWallOI: R.callWall && R.callWall.C.oi, putWall: R.putWall && R.putWall.k, putWallOI: R.putWall && R.putWall.P.oi });
     }
-    if (S.tab === 'strat') Charts.drawDist($('chartDist'), R.dist, { F: R.F, T: R.T, sig: R.sm.atm }, { sp: R.spC && R.spC.k, sc: R.scC && R.scC.k });
+    if (S.tab === 'strat') Charts.drawDist($('chartDist'), R.dist, R.mkt, { sp: R.spC && R.spC.k, sc: R.scC && R.scC.k });
     if (S.tab === 'chain') { const a = document.querySelector('#chain tr.atm'), w = document.querySelector('.table-wrap'); if (a && !S.scrolled) { w.scrollTop = a.offsetTop - w.clientHeight / 2; S.scrolled = true; } }
   }
   function setTab(t) {
@@ -246,7 +252,7 @@
     const vmax = Math.max(R.sm.atm || 0, R.hvA, R.hv60A, R.pkA, 0.1) * 1.1;
     const vb = (name, v, col) => `<div class="vbar"><div class="h"><span>${name}</span><b>${pct(v)}</b></div><div class="t"><i style="width:${(v / vmax * 100).toFixed(1)}%;background:${col}"></i></div></div>`;
     const ivhv = R.sm.atm - R.hvA;
-    $('volViz').innerHTML = vb('ATM 隱含波動率 IV', R.sm.atm, 'var(--accent)') + vb('歷史波動 HV20', R.hvA, 'var(--accent2)') + vb('歷史波動 HV60', R.hv60A, '#6b8fd6') + vb('高低價波動 Parkinson', R.pkA, '#8a7bd1') +
+    $('volViz').innerHTML = vb('ATM 隱含波動率 IV', R.sm.atm, 'var(--accent)') + vb('歷史波動 HV20', R.hvA, 'var(--accent2)') + vb('歷史波動 HV60', R.hv60A, '#6b8fd6') + vb('校正後 HV（模型採用）', R.hvCal, '#8a7bd1') + vb('日盤高低價波動（僅參考）', R.pkA, '#4b5263') +
       `<div class="vtag">${!(R.sm.atm > 0) ? '無法取得隱含波動率' : ivhv > 0.03 ? '🟠 IV 高於實際波動 → <b>權利金偏貴，有利賣方</b>' : ivhv < -0.03 ? '🔵 IV 低於實際波動 → <b>權利金偏便宜，賣方需謹慎</b>' : '⚪ IV 與實際波動接近，定價合理'}</div>`;
     // 價位階梯：統一換算成「加權指數點位」（TXO 結算標的）。期貨波段高低點 − 當日期現貨基差；選擇權履約價本身即指數點位
     const ix = indexRef(R), c = ix.now, lv = [];
@@ -316,6 +322,16 @@
     const resid = near.map(s => Math.abs(s.k + s.C.settle - s.P.settle - R.F));
     const mr = Math.max(...resid);
     add(mr < 40 ? 'ok' : mr < 100 ? 'warn' : 'bad', '買賣權平價（結算價一致性）', `價平附近 ${near.length} 檔 K+C−P 與遠期價最大偏差 ${f0(mr, 1)} 點`);
+    // 5b. 市場隱含分布能否重現期交所結算價（驗證「市場隱含勝率」的計算）
+    const repr = near.filter(s => s.C.settle >= 5 && s.P.settle >= 5).map(s => {
+      const c = R.mkt.p.reduce((a, v, j) => a + v * Math.max(R.mkt.S[j] - s.k, 0), 0), p = R.mkt.p.reduce((a, v, j) => a + v * Math.max(s.k - R.mkt.S[j], 0), 0);
+      const e = Math.max(Math.abs(c - s.C.settle), Math.abs(p - s.P.settle));
+      return { e, rel: e / Math.max(s.C.settle, s.P.settle) };
+    });
+    if (repr.length) {
+      const mx = Math.max(...repr.map(x => x.e)), mr = Math.max(...repr.map(x => x.rel));
+      add(mr < 0.04 ? 'ok' : mr < 0.08 ? 'warn' : 'bad', '市場隱含分布重現權利金', `用市場隱含分布重算價平附近 ${repr.length} 檔 Call/Put，與期交所結算價最大誤差 ${f0(mx, 1)} 點（${(mr * 100).toFixed(1)}%）`);
+    }
     // 6. 結算價單調性
     let viol = 0; const ks = R.c.strikes.filter(s => s.C && s.P);
     for (let i = 1; i < ks.length; i++) { if (ks[i].C.settle > ks[i - 1].C.settle + 0.01) viol++; if (ks[i].P.settle < ks[i - 1].P.settle - 0.01) viol++; }
@@ -406,6 +422,7 @@
       ['建議保護', `買 ${f0(ic.put.k - 500)}P / ${f0(ic.call.k + 500)}C 成鐵兀鷹`]])}` : none);
     $('strategies').innerHTML = h;
     $('anaStrat').innerHTML = analysisText(R).strat;
+    renderBuilder();
   }
 
   // ---------- 技術 ----------
@@ -421,8 +438,116 @@
       tile('K / D', `${f0(K, 0)} / ${f0(D, 0)}`, K > D ? 'K>D 偏多' : 'K<D 偏空', K > D ? 'up' : 'down') +
       tile('MACD 柱', f0(ind.hist[L], 0), ind.hist[L] > ind.hist[L - 1] ? '動能增強' : '動能減弱', ind.hist[L] > 0 ? 'up' : 'down') +
       tile('ATR(14)', f0(ind.atr[L]), `約 ${(ind.atr[L] / c * 100).toFixed(2)}%`);
+    renderBacktest(R);
     $('anaTech').innerHTML = analysisText(R).tech;
     collapsible('#anaTech');
+  }
+
+  // ---------- 自訂策略試算 ----------
+  // 腳位 {side:'S'|'B', type:'C'|'P', k, qty}；權利金取期交所結算價；損益單位：點（1 點 = 50 元）
+  function rowAt(k) { return S.R.rows.find(r => r.k === k); }
+  function snapK(k, dir) {   // 找最接近且存在的履約價（dir<0 往下、>0 往上、0 最近）
+    const ks = S.R.rows.map(r => r.k);
+    if (dir < 0) return ks.filter(x => x <= k).pop() ?? ks[0];
+    if (dir > 0) return ks.find(x => x >= k) ?? ks[ks.length - 1];
+    return ks.reduce((a, x) => Math.abs(x - k) < Math.abs(a - k) ? x : a, ks[0]);
+  }
+  function preset(name) {
+    const R = S.R, w = Math.max(200, Math.round(R.dist.s * R.F * 0.4 / 100) * 100);
+    const spK = R.spC ? R.spC.k : snapK(R.F * (1 - R.dist.s), -1), scK = R.scC ? R.scC.k : snapK(R.F * (1 + R.dist.s), 1);
+    const L = { bullput: [['S', 'P', spK], ['B', 'P', snapK(spK - w, -1)]], bearcall: [['S', 'C', scK], ['B', 'C', snapK(scK + w, 1)]],
+      condor: [['S', 'P', spK], ['B', 'P', snapK(spK - w, -1)], ['S', 'C', scK], ['B', 'C', snapK(scK + w, 1)]], strangle: [['S', 'P', spK], ['S', 'C', scK]], clear: [] }[name] || [];
+    S.legs = L.map(([side, type, k]) => ({ side, type, k, qty: 1 }));
+  }
+  function renderBuilder() {
+    const R = S.R;
+    if (S.legsCode !== R.c.code || !S.legs) { S.legsCode = R.c.code; preset(S.ts.score >= 0.15 ? 'bullput' : S.ts.score <= -0.15 ? 'bearcall' : 'condor'); }
+    const half = 4 * R.dist.s * R.F, ks = R.rows.filter(r => Math.abs(r.k - R.F) <= Math.max(half, 1500)).map(r => r.k);
+    $('legs').innerHTML = S.legs.map((l, i) => {
+      const r = rowAt(l.k), prem = r ? (l.type === 'C' ? r.cp : r.pp) : NaN;
+      const kOpts = (ks.includes(l.k) ? ks : [...ks, l.k].sort((a, b) => a - b)).map(k => `<option value="${k}" ${k === l.k ? 'selected' : ''}>${f0(k)}</option>`).join('');
+      return `<div class="leg ${l.side}" data-i="${i}">
+        <select class="side" data-f="side"><option value="S" ${l.side === 'S' ? 'selected' : ''}>賣出</option><option value="B" ${l.side === 'B' ? 'selected' : ''}>買進</option></select>
+        <select class="typ" data-f="type"><option value="P" ${l.type === 'P' ? 'selected' : ''}>Put</option><option value="C" ${l.type === 'C' ? 'selected' : ''}>Call</option></select>
+        <select class="kk" data-f="k">${kOpts}</select>
+        <input class="qq" data-f="qty" type="number" min="1" max="50" value="${l.qty}" inputmode="numeric">
+        <span class="pm">權利金 ${f0(prem, 1)}</span>
+        <button class="del" data-del="${i}" title="刪除">✕</button></div>`;
+    }).join('') || '<p class="muted">按上方範本或「新增一隻腳」開始組合策略。</p>';
+    if (!S.legs.length) { $('bPayoff').innerHTML = ''; $('bStats').innerHTML = ''; return; }
+    const legs = S.legs.map(l => { const r = rowAt(l.k); return { type: l.type, k: l.k, prem: r ? (l.type === 'C' ? r.cp : r.pp) : 0, qty: (l.side === 'S' ? -1 : 1) * l.qty }; });
+    const pnl = x => legs.reduce((a, l) => a + l.qty * ((l.type === 'C' ? Math.max(x - l.k, 0) : Math.max(l.k - x, 0)) - l.prem), 0);
+    const sumP = (dist, f) => dist.p.reduce((a, v, j) => a + v * f(dist.S[j]), 0);
+    const winM = sumP(R.dist, x => pnl(x) > 0 ? 1 : 0), winK = sumP(R.mkt, x => pnl(x) > 0 ? 1 : 0), ev = sumP(R.dist, pnl);
+    const credit = -legs.reduce((a, l) => a + l.qty * l.prem, 0);
+    // 最大損益：在 0 ～ 3 倍遠期價及所有履約價評估；淨賣出 Call 時上檔虧損無上限
+    const pts = [0, ...legs.map(l => l.k), R.F * 3], vals = pts.map(pnl), callNet = legs.filter(l => l.type === 'C').reduce((a, l) => a + l.qty, 0);
+    const maxP = callNet > 0 ? Infinity : Math.max(...vals), maxL = callNet < 0 ? -Infinity : Math.min(...vals);
+    const bes = []; for (let x = R.F * 0.6, prev = pnl(R.F * 0.6); x <= R.F * 1.4; x += 5) { const v = pnl(x + 5); if ((prev > 0) !== (v > 0)) bes.push(x + 5 * prev / (prev - v)); prev = v; }
+    $('bPayoff').innerHTML = Charts.payoff(legs, R.dist, { be: bes });
+    const st = (t, v, d, c) => `<div class="bst"><div class="t">${t}</div><div class="v ${c || ''}">${v}</div><div class="d">${d || ''}</div></div>`;
+    const money = v => isFinite(v) ? `${sgnTxt(v, 1)} 點` : (v > 0 ? '無上限' : '無上限虧損');
+    $('bStats').innerHTML = `<div class="bstats">
+      ${st('模型勝率（到期獲利）', pct(winM), `市場隱含 ${pct(winK)}`, winM >= R.target ? 'up' : '')}
+      ${st('期望值（模型）', `${sgnTxt(ev, 1)} 點`, `≈ ${sgnTxt(ev * 50)} 元`, cls(ev))}
+      ${st(credit >= 0 ? '淨收權利金' : '淨付權利金', `${f0(Math.abs(credit), 1)} 點`, `≈ ${f0(Math.abs(credit) * 50)} 元`)}
+      ${st('損益兩平', bes.length ? bes.map(x => f0(x)).join(' / ') : '—', '到期加權指數結算價')}
+      ${st('最大獲利', money(maxP), isFinite(maxP) ? `≈ ${f0(maxP * 50)} 元` : '', 'up')}
+      ${st('最大虧損', money(maxL), isFinite(maxL) ? `≈ ${f0(maxL * 50)} 元` : '務必設停損', 'down')}
+      ${st('風險報酬比', isFinite(maxP) && isFinite(maxL) && maxL < 0 ? '1 : ' + (maxP / -maxL).toFixed(2) : '—', '最大獲利 ÷ 最大虧損')}
+      ${st('口數合計', S.legs.reduce((a, l) => a + l.qty, 0) + ' 口', '未含手續費與交易稅')}
+    </div>`;
+  }
+  document.getElementById('presetSeg').addEventListener('click', e => { const b = e.target.closest('button'); if (!b || !S.R) return; preset(b.dataset.p); renderBuilder(); });
+  document.getElementById('addLeg').addEventListener('click', () => { if (!S.R) return; S.legs = S.legs || []; S.legs.push({ side: 'S', type: 'P', k: snapK(S.R.F * (1 - S.R.dist.s), -1), qty: 1 }); renderBuilder(); });
+  document.getElementById('legs').addEventListener('change', e => {
+    const row = e.target.closest('.leg'), f = e.target.dataset.f; if (!row || !f) return;
+    const l = S.legs[+row.dataset.i]; l[f] = f === 'k' ? +e.target.value : f === 'qty' ? Math.max(1, Math.min(50, Math.round(+e.target.value) || 1)) : e.target.value;
+    renderBuilder();
+  });
+  document.getElementById('legs').addEventListener('click', e => { const d = e.target.closest('[data-del]'); if (!d) return; S.legs.splice(+d.dataset.del, 1); renderBuilder(); });
+
+  // ---------- HV 預估誤差校正（以過去一年資料：實際 h 日報酬 ÷ 當時 HV 預估） ----------
+  function hvCalib(h) {
+    const key = 'cal' + h; if (S[key]) return S[key];
+    const ind = S.ind, L = S.bars.length - 1, wS = Math.min(1, 20 / h), z = [];
+    for (let t = 65; t + h <= L; t++) {
+      const hv = wS * ind.hv20[t] + (1 - wS) * ind.hvAt(t, 60);
+      if (hv > 0) z.push(Math.log(ind.AC[t + h] / ind.AC[t]) / (hv * Math.sqrt(h)));
+    }
+    const rms = z.length ? Math.sqrt(z.reduce((a, x) => a + x * x, 0) / z.length) : 1;
+    const c = z.length >= 60 ? M.clamp(rms, 0.9, 1.5) : 1;
+    const cov = k => z.filter(x => Math.abs(x) <= k).length / z.length;
+    return (S[key] = { h, n: z.length, rms, c, cov1: cov(1), cov2: cov(2), cov1c: cov(c), cov2c: cov(2 * c) });
+  }
+  // ---------- 模型可信度回測（以過去一年台指期資料滾動驗證） ----------
+  function backtest(h) {
+    const key = 'bt' + h; if (S[key]) return S[key];
+    const b = S.bars, ind = S.ind, L = b.length - 1, out = { h, n: 0, bull: 0, bullUp: 0, bear: 0, bearDn: 0, up: 0 };
+    for (let t = 65; t + h <= L; t++) {
+      const r = Math.log(ind.AC[t + h] / ind.AC[t]), sc = M.techScore(b, ind, {}, t).score;
+      out.n++; if (r > 0) out.up++;
+      if (sc >= 0.15) { out.bull++; if (r > 0) out.bullUp++; }
+      if (sc <= -0.15) { out.bear++; if (r < 0) out.bearDn++; }
+    }
+    return (S[key] = out);
+  }
+  function renderBacktest(R) {
+    const h = Math.min(20, Math.max(1, R.n)), bt = backtest(h), cal = R.cal;
+    $('btSub').textContent = `${bt.n} 個樣本・持有 ${h} 交易日（同選定契約）`;
+    if (bt.n < 30) { $('backtest').innerHTML = '<p class="muted">樣本不足，無法回測。</p>'; return; }
+    const r = (x, y) => y ? x / y : NaN, base = r(bt.up, bt.n), bu = r(bt.bullUp, bt.bull), bd = r(bt.bearDn, bt.bear);
+    const ring = (v, lab, sub, good) => `<div class="smc"><div class="ring" style="--p:${isFinite(v) ? (v * 100).toFixed(0) : 0};--c:${good ? 'var(--accent)' : 'var(--accent2)'}"><b>${isFinite(v) ? Math.round(v * 100) + '%' : '-'}</b></div><div><div class="nm">${lab}</div><div class="s">${sub}</div></div></div>`;
+    const edgeBull = bu - base, edgeBear = bd - (1 - base);
+    $('backtest').innerHTML = `<div class="stratmini">
+        ${ring(cal.cov1c, 'HV 1σ 區間命中率（校正後）', `理論 68.3%・校正前 ${pct(cal.cov1, 0)}`, Math.abs(cal.cov1c - 0.683) < 0.08)}
+        ${ring(cal.cov2c, 'HV 2σ 區間命中率（校正後）', `理論 95.4%・校正前 ${pct(cal.cov2, 0)}`, Math.abs(cal.cov2c - 0.954) < 0.04)}
+        ${ring(bu, '偏多訊號後上漲', `${bt.bull} 次・基準上漲率 ${pct(base, 0)}・${isFinite(edgeBull) ? (edgeBull >= 0 ? '+' : '') + (edgeBull * 100).toFixed(0) + '%' : ''}`, edgeBull > 0.05)}
+        ${ring(bd, '偏空訊號後下跌', `${bt.bear} 次・基準下跌率 ${pct(1 - base, 0)}・${isFinite(edgeBear) ? (edgeBear >= 0 ? '+' : '') + (edgeBear * 100).toFixed(0) + '%' : ''}`, edgeBear > 0.05)}
+      </div>
+      <p class="note" style="padding:0;margin-top:10px"><b>波動率校正</b>：過去一年用當時 HV 預估 ${h} 日波動，實際波動為預估的 <b>${cal.rms.toFixed(2)} 倍</b>（台股肥尾＋波動上升），本站已將 HV 乘上校正係數 <b>×${cal.c.toFixed(2)}</b> 後才與 IV 混合，校正後 1σ/2σ 命中率回到 ${pct(cal.cov1c, 0)} / ${pct(cal.cov2c, 0)}。Parkinson 高低價波動只含日盤、不含夜盤跳空，回測低估約 1.8 倍，故不納入模型。
+      方向：統計技術分數 ≥ +15（偏多）或 ≤ −15（偏空）後 ${h} 日的實際漲跌。樣本重疊、僅一年資料，僅供參考。
+      ${(edgeBull > 0.05 || edgeBear > 0.05) ? '技術面方向訊號在回測中優於隨機基準。' : '<b>回測顯示技術面方向訊號對 ' + h + ' 日後漲跌的預測力有限</b>，勝率主要由波動率（區間寬度）決定，技術面僅作輕微調整（最多 ±0.35σ）。'}</p>`;
   }
 
   // ---------- 籌碼 ----------
@@ -483,7 +608,7 @@
     const tech = sec('① 趨勢結構', `<p>${alignTxt}。MA5 ${f0(ma('ma5'))}、MA20 ${f0(ma('ma20'))}、MA60 ${f0(ma('ma60'))}、MA120 ${f0(ma('ma120'))}。</p><p>相對 MA20 乖離 <span class="${cls(bias20)}">${sgnTxt(bias20, 2)}%</span>、MA60 乖離 <span class="${cls(bias60)}">${sgnTxt(bias60, 2)}%</span>；MA20 近 5 日${slope20 > 0 ? '<b class="up">上揚</b>' : '<b class="down">下彎</b>'} ${sgnTxt(slope20)} 點。${Math.abs(bias20) > 5 ? '乖離已大，易有回歸均線的修正。' : ''}</p>`) +
       sec('② 動能指標', `<p><b>MACD</b>：DIF ${f0(ind.dif[L], 1)}、DEA ${f0(ind.dea[L], 1)}，柱狀 ${f0(h0, 1)}（${h0 >= 0 ? '紅' : '綠'}柱${Math.abs(h0) > Math.abs(h1) ? '放大' : '收斂'}）${crossM}。${ind.dif[L] > 0 ? 'DIF 在零軸上，中期動能偏多。' : 'DIF 在零軸下，中期動能偏空。'}</p><p><b>RSI</b> ${f0(r, 1)}，${rsiTxt}。<b>KD</b> ${f0(K, 1)}/${f0(D, 1)}，${kdCross}${K > 80 ? '，高檔鈍化' : K < 20 ? '，低檔鈍化' : ''}。</p><p><b>布林</b>：上軌 ${f0(ind.bbU[L])}、下軌 ${f0(ind.bbL[L])}，%B ${f0(ts.pb, 2)}；帶寬 ${f0(bw, 1)}%（60 日均 ${f0(bwAvg, 1)}%），${bw < bwAvg * 0.8 ? '<b>收斂醞釀表態</b>' : bw > bwAvg * 1.2 ? '擴張、高波動階段' : '正常'}。</p>`) +
       sec('③ 價量結構', `<p>當日：${quad(dp1, doi1)}（全月份未平倉 ${sgnTxt(doi1)} 口）${vr < 0.8 ? '，<b>但量縮（' + vr.toFixed(2) + ' 倍均量），訊號打折</b>' : vr > 1.3 ? '，爆量（' + vr.toFixed(2) + ' 倍），訊號可信度高' : ''}。</p><p>近 5 日：指數 ${sgnTxt(dp5)} 點、未平倉 ${sgnTxt(doi5)} 口 → ${quad(dp5, doi5)}。</p><p>5 日/20 日均量比 ${(ind.volMA5[L] / ind.volMA20[L]).toFixed(2)}，${ind.volMA5[L] > ind.volMA20[L] * 1.15 ? '量能放大' : ind.volMA5[L] < ind.volMA20[L] * 0.85 ? '量能萎縮、觀望' : '量能持平'}。</p>`) +
-      sec('④ 波動率', `<p>HV20 ${pct(R.hvA)}、HV60 ${pct(R.hv60A)}、Parkinson ${pct(R.pkA)}；ATM IV <b>${pct(R.sm.atm)}</b>。${volRegime}。</p><p>模型綜合波動 ${pct(R.sigA)}（IV 50%＋HV 25%＋高低價 25%，天期 >20 日逐步改用 HV60），到期 1σ 約 <b>±${f0(d.s * R.F)} 點</b>。</p>`);
+      sec('④ 波動率', `<p>HV20 ${pct(R.hvA)}、HV60 ${pct(R.hv60A)}；ATM IV <b>${pct(R.sm.atm)}</b>。${volRegime}。</p><p>模型綜合波動 ${pct(R.sigA)}＝IV 50%＋校正後 HV 50%（HV ${pct(R.hvUse)} × 回測校正係數 ${R.cal.c.toFixed(2)} = ${pct(R.hvCal)}；天期 >20 日逐步改用 HV60），到期 1σ 約 <b>±${f0(d.s * R.F)} 點</b>。</p>`);
     const chip = sec('⑤ 籌碼解讀', `<ul>
         ${ff ? `<li>外資台指期淨未平倉 <b class="${cls(ff.netOI)}">${sgnTxt(ff.netOI)}</b> 口，當日 <span class="${cls(ff.netTrade)}">${sgnTxt(ff.netTrade)}</span>${ff.netOI < -30000 ? '（大量淨空單，部分為現貨避險，仍壓抑上檔）' : ff.netOI > 30000 ? '（淨多單偏高，對盤勢有支撐）' : ''}。</li>` : ''}
         ${fo ? `<li>外資選擇權 Call 淨 ${sgnTxt(fo.callNetVal / 1e5, 1)} 億、Put 淨 ${sgnTxt(fo.putNetVal / 1e5, 1)} 億 → ${fo.callNetVal - fo.putNetVal > 0 ? '<span class="up">偏多</span>' : '<span class="down">偏空</span>'}。</li>` : ''}
@@ -509,7 +634,7 @@
     $('methodText').innerHTML = `
       <h4>資料</h4><p>台指期（TX）近 13 個月日資料取自期交所「期貨每日交易行情下載」，以每日成交量最大的單月契約串成連續月。<b>K 線、均線、指標、支撐壓力皆用實際成交價</b>（與看盤軟體一致）；報酬率與波動率統計則用換月回溯調整價，避免換月價差被誤判為漲跌。漲跌＝收盤 − 同契約前一日結算價（與期交所公告一致）。選擇權行情、官方 Delta 與到期日、P/C 比、三大法人、大額交易人來自期交所 OpenAPI；加權指數來自證交所 OpenAPI。</p>
       <h4>技術綜合分數</h4><p>均線趨勢 25%、MACD 15%、RSI 10%、KD 10%、布林位置 10%、價量/未平倉（全月份）15%、籌碼 15%。RSI/布林在極端區轉為均值回歸訊號。</p>
-      <h4>到期價格分布</h4><p>遠期價以買賣權平價推得；波動率＝ATM IV 50%＋HV 25%＋Parkinson 25%；分布＝常態 55%（依技術分數漂移最多 ±0.35σ）＋歷史波動標準化報酬 45%（保留台股肥尾與偏態）。</p>
+      <h4>到期價格分布</h4><p>遠期價以買賣權平價推得；波動率＝ATM IV 50%＋校正後 HV 50%（HV 乘上過去一年「實際波動 ÷ HV 預估」的 RMS 校正係數，上限 1.5；日盤高低價波動因不含夜盤跳空、回測低估約 1.8 倍，不納入）；市場隱含分布由平滑後的波動率微笑以含 skew 修正的數位選擇權公式推得；分布＝常態 55%（依技術分數漂移最多 ±0.35σ）＋歷史波動標準化報酬 45%（保留台股肥尾與偏態）。</p>
       <h4>結算基準</h4><p>依期交所臺指選擇權契約規格：交易標的為臺灣證券交易所發行量加權股價指數，歐式、每點 50 元、現金結算；最後結算價＝到期日證交所收盤前 30 分鐘（13:00～13:30）指數之簡單算術平均。到期契約最後交易日交易至 13:30；到期日遇休市順延至次一營業日。剩餘交易日依證交所官方休市表計算。</p>
       <h4>勝率</h4><p>勝率皆以「到期結算的加權指數」計算。賣方「含權利金」勝率＝到期未越過損益兩平點的機率；「到期價外」＝不被履約機率；買方勝率＝越過損益兩平點的機率。市場隱含勝率以各履約價隱含波動率（波動率微笑）用 Black-76 反推。權利金採期交所結算價。</p>
       <h4>免責聲明</h4><p>本工具為統計與技術分析參考，非投資建議。模型無法預測突發事件，賣方策略具虧損遠大於權利金的尾部風險，請務必設定停損並控制部位。</p>`;

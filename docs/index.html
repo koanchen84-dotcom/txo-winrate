@@ -12,7 +12,7 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon.svg">
 <title>台指選擇權 履約價勝率分析</title>
-<link rel="stylesheet" href="style.css?v=6">
+<link rel="stylesheet" href="style.css?v=7">
 </head>
 <body>
 <header class="appbar">
@@ -83,6 +83,12 @@
   <!-- 策略 -->
   <div class="pane" data-pane="strat">
     <div id="strategies" class="strategies"></div>
+    <div class="card" id="builder">
+      <div class="card-h"><h2>自訂策略試算</h2><div class="seg sm" id="presetSeg"><button data-p="bullput">牛市賣權價差</button><button data-p="bearcall">熊市買權價差</button><button data-p="condor">鐵兀鷹</button><button data-p="strangle">賣勒式</button><button data-p="clear">清除</button></div></div>
+      <div id="legs" class="legs"></div>
+      <button class="link" id="addLeg">＋ 新增一隻腳</button>
+      <div class="bgrid"><div id="bPayoff"></div><div id="bStats"></div></div>
+    </div>
     <div class="card"><div class="card-h"><h2>到期價格機率分布</h2><div class="legend"><i class="lg model"></i>技術模型 <i class="lg mkt"></i>市場隱含</div></div><canvas id="chartDist" height="250"></canvas></div>
     <div class="card"><div class="card-h"><h2>操作建議</h2></div><div id="anaStrat" class="prose"></div></div>
   </div>
@@ -100,6 +106,7 @@
       <div class="card"><div class="card-h"><h2>七大面向評分</h2></div><div id="radar"></div></div>
       <div class="card"><div class="card-h"><h2>指標快照</h2></div><div id="indTiles" class="tiles"></div></div>
     </div>
+    <div class="card"><div class="card-h"><h2>模型可信度回測</h2><span class="muted" id="btSub"></span></div><div id="backtest"></div></div>
     <div id="anaTech" class="analysis"></div>
   </div>
 
@@ -121,8 +128,8 @@
 <div id="loading" class="loading"><div class="spinner"></div><p>正在讀取期交所最新資料…</p></div>
 <div id="tooltip" class="tooltip"></div>
 
-<script src="model.js?v=6"></script>
-<script src="charts.js?v=6"></script>
-<script src="app.js?v=6"></script>
+<script src="model.js?v=7"></script>
+<script src="charts.js?v=7"></script>
+<script src="app.js?v=7"></script>
 </body>
 </html>

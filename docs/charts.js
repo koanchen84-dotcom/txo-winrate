@@ -149,7 +149,9 @@ const Charts = (() => {
     const pts = [];
     for (let j = 1; j < dist.S.length - 1; j++) { const S = dist.S[j]; if (S < lo || S > hi) continue; pts.push([S, dist.p[j] / (dist.S[j + 1] - dist.S[j - 1]) * 2]); }
     const mk = [];
-    if (mkt && mkt.sig > 0) {
+    if (mkt && mkt.S && mkt.p) {   // 市場隱含分布（波動率微笑推得），以 3 點平滑後畫密度
+      for (let j = 2; j < mkt.S.length - 2; j++) { const S = mkt.S[j]; if (S < lo || S > hi) continue; mk.push([S, (mkt.p[j - 1] + mkt.p[j] + mkt.p[j + 1]) / 3 / (mkt.S[j + 1] - mkt.S[j - 1]) * 2]); }
+    } else if (mkt && mkt.sig > 0) {
       const v = mkt.sig * Math.sqrt(mkt.T);
       for (let i = 0; i <= 300; i++) { const S = lo + (hi - lo) * i / 300; const z = (Math.log(S / mkt.F) + v * v / 2) / v; mk.push([S, Math.exp(-z * z / 2) / (S * v * Math.sqrt(2 * Math.PI))]); }
     }
