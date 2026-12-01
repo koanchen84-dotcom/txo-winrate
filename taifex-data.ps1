@@ -134,6 +134,8 @@ function Build-Market([switch]$Force) {
 
     $optTxt = Get-CachedText 'DailyMarketReportOpt' ($api + 'DailyMarketReportOpt') 20 -Force:$Force
     $opt = Filter-JsonLines $optTxt @('"Contract":"TXO"', '"TradingSession":"一般"')
+    # 移除網頁用不到的欄位，縮小手機下載量（約 -40%）
+    $opt = [regex]::Replace($opt, '"(Open|High|Low|HistoricalHigh|HistoricalLow|TradingHalt)":"[^"]*",', '')
     $deltaTxt = Get-CachedText 'DailyOptionsDelta' ($api + 'DailyOptionsDelta') 20 -Force:$Force
     $delta = (($deltaTxt -split "`r?`n") | Where-Object { $_ -like 'TXO,*' }) -join "`n"
 

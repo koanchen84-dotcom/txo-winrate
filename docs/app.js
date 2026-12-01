@@ -307,6 +307,19 @@
       </div>
       <div class="sec wide"><h3>⑦ 選擇權操作建議（${R.c.expiry.slice(5)} 到期、勝率門檻 ${tgt}）</h3>${strat}</div>`;
     $('analysis').innerHTML = html;
+    // 手機：分析段落可收合；預設只展開「盤勢總結」與「操作建議」，展開狀態跨重新計算保留
+    if (innerWidth < 760) {
+      document.querySelectorAll('#analysis .sec').forEach((sec, i, all) => {
+        const h = sec.querySelector('h3'), key = h.textContent.replace(/[（(].*$/, '').trim();
+        h.insertAdjacentHTML('beforeend', '<span class="tg">▼</span>');
+        const open = S.openSecs ? S.openSecs.has(key) : (i === 0 || i === all.length - 1);
+        sec.classList.toggle('collapsed', !open);
+        h.addEventListener('click', () => {
+          sec.classList.toggle('collapsed');
+          S.openSecs = new Set([...document.querySelectorAll('#analysis .sec:not(.collapsed) h3')].map(x => x.textContent.replace(/[（(].*$/, '').replace('▼', '').trim()));
+        });
+      });
+    }
   }
 
   // ---------- 策略卡 ----------
@@ -425,5 +438,15 @@
   document.querySelectorAll('#viewSeg button').forEach(b => b.addEventListener('click', () => setView(b.dataset.v)));
   let savedView = null; try { savedView = localStorage.getItem('txoView'); } catch (_) { }
   setView(savedView || (innerWidth < 760 ? 'seller' : 'full'));
+  // 底部導覽：標示目前所在區塊
+  const navLinks = [...document.querySelectorAll('#bottomNav a')];
+  if ('IntersectionObserver' in window) {
+    const io = new IntersectionObserver(es => es.forEach(en => {
+      if (en.isIntersecting) navLinks.forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + en.target.id));
+    }), { rootMargin: '-35% 0px -60% 0px' });
+    navLinks.forEach(a => { const t = document.querySelector(a.getAttribute('href')); if (t) io.observe(t); });
+  }
+  // PWA：離線快取（僅 http/https）
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => { });
   load(false);
 })();

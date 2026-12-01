@@ -30,7 +30,7 @@
 </header>
 
 <main>
-  <section class="card controls">
+  <section id="secControls" class="card controls">
     <div class="ctl">
       <label for="expiryInput">到期日</label>
       <input type="date" id="expiryInput">
@@ -74,7 +74,7 @@
 
   <section id="kpis" class="kpis"></section>
 
-  <section class="grid2">
+  <section id="secCharts" class="grid2">
     <div class="card">
       <div class="card-h"><h2>台指期近月 日K（連續月・換月價差調整）</h2>
         <div class="legend"><i class="lg ma5"></i>MA5 <i class="lg ma20"></i>MA20 <i class="lg ma60"></i>MA60 <i class="lg bb"></i>布林(20,2) <i class="lg em"></i>到期預期區間(1σ)</div>
@@ -94,14 +94,14 @@
     </div>
   </section>
 
-  <section class="card">
+  <section id="secAnalysis" class="card">
     <div class="card-h"><h2>專業分析</h2><span id="scoreBadge" class="badge"></span></div>
     <div id="analysis" class="analysis"></div>
   </section>
 
   <section id="strategies" class="strategies"></section>
 
-  <section class="card">
+  <section id="secTable" class="card">
     <div class="card-h">
       <h2>各履約價勝率表 <small id="tableTitle"></small></h2>
       <div class="seg" id="viewSeg">
@@ -135,6 +135,10 @@
     </details>
   </section>
 </main>
+
+<nav class="bottomnav" id="bottomNav">
+  <a href="#secControls"><i>⚙</i>設定</a><a href="#strategies"><i>★</i>策略</a><a href="#secTable"><i>▦</i>勝率表</a><a href="#secAnalysis"><i>✎</i>分析</a><a href="#secCharts"><i>📈</i>圖表</a>
+</nav>
 
 <div id="loading" class="loading"><div class="spinner"></div><p>正在讀取期交所最新資料…（首次約 10–20 秒）</p></div>
 <div id="tooltip" class="tooltip"></div>
