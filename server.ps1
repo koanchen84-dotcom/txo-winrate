@@ -44,7 +44,9 @@ try {
         $ctx = $listener.GetContext()
         $path = $ctx.Request.Url.AbsolutePath
         try {
-            if ($path -eq '/api/market') {
+            if ($path -eq '/api/live') {
+                Send $ctx 200 ($script:Utf8.GetBytes((Get-LiveQuotes))) 'application/json; charset=utf-8'
+            } elseif ($path -eq '/api/market') {
                 $force = $ctx.Request.QueryString['refresh'] -eq '1'
                 $fresh = $force -or -not $script:MarketCache -or ((Get-Date) - $script:MarketCacheTime).TotalMinutes -ge 15
                 $json = Build-Market -Force:$force

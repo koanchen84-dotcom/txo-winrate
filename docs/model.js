@@ -216,6 +216,17 @@ const M = (() => {
       return { date: y + '-' + d.slice(-4, -2) + '-' + d.slice(-2), o: num(r.OpeningIndex), h: num(r.HighestIndex), l: num(r.LowestIndex), c: num(r.ClosingIndex) };
     }).filter(r => r.c > 0).sort((a, b) => a.date.localeCompare(b.date));
     out.spot = tw;
+    // 證交所每日收盤行情（MI_INDEX）：加權指數官方收盤與漲跌
+    const td = (raw.taiexDay || [])[0];
+    if (td) {
+      const d = String(td['日期']), y = +d.slice(0, d.length - 4) + 1911, sign = td['漲跌'] === '-' ? -1 : 1;
+      out.taiex = { date: y + '-' + d.slice(-4, -2) + '-' + d.slice(-2), c: num(td['收盤指數']), chg: sign * num(td['漲跌點數']), pct: sign * num(td['漲跌百分比']) };
+    } else if (tw.length >= 2) {
+      const a = tw[tw.length - 1], b = tw[tw.length - 2];
+      out.taiex = { date: a.date, c: a.c, chg: a.c - b.c, pct: (a.c / b.c - 1) * 100 };
+    }
+    const lastSpot = tw[tw.length - 1];
+    if (out.taiex && lastSpot && lastSpot.date === out.taiex.date) Object.assign(out.taiex, { o: lastSpot.o, h: lastSpot.h, l: lastSpot.l });
     return out;
   }
 

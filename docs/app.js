@@ -54,7 +54,7 @@
       if (!S.code || !S.opts.list.some(c => c.code === S.code)) S.code = S.opts.list[0].code;
       renderChips();
       if (S.opts.guessed) setNote('⚠ 本次未取得期交所官方到期日/Delta，到期日依契約代碼推算（週三/週五/第三個週三，遇休市順延），Delta 以模型計算。', true);
-      render();
+      render(); pollLive();
     } catch (e) {
       console.error(e);
       document.querySelector('main').insertAdjacentHTML('afterbegin', `<div class="card err"><b>資料載入失敗</b><br>${e.message}</div>`);
@@ -210,20 +210,46 @@
   }
 
   // ---------- 報價 ----------
+  // 報價區：主數字為「加權指數」（TXO 結算標的）；台指期為輔助。本機版盤中會以期交所 MIS 即時報價覆蓋
   function renderQuote() {
-    const b = S.bars, L = b.length - 1, q = b[L], spot = S.ch.spot.length ? S.ch.spot[S.ch.spot.length - 1] : null;
+    const b = S.bars, L = b.length - 1, q = b[L], tx = S.ch.taiex, lv = S.live;
     const closes = b.slice(-40).map(x => x.c);
+    const ix = lv && lv.spot ? lv.spot : tx ? { c: tx.c, chg: tx.chg, pct: tx.pct, o: tx.o, h: tx.h, l: tx.l } : null;
+    const fu = lv && lv.fut ? lv.fut : { c: q.c, chg: q.chg, pct: q.chgPct, name: 'TX' + q.month };
+    const arrow = v => v > 0 ? '▲' : v < 0 ? '▼' : '';
+    const stamp = lv ? `<span class="qtag live">● 盤中即時 ${lv.time}</span>` : `<span class="qtag">收盤 ${(tx ? tx.date : q.date).slice(5).replace('-', '/')}</span>`;
     $('quote').innerHTML = `
-      <div><div class="qname"><b>台指期 近月</b>TX${q.month}・${q.date.slice(5).replace('-', '/')}</div>
-        <div class="qp ${cls(q.chg)}">${f0(q.c)}</div>
-        <div class="qc ${cls(q.chg)}">${q.chg > 0 ? '▲' : q.chg < 0 ? '▼' : ''} ${f0(Math.abs(q.chg))}　${sgnTxt(q.chgPct, 2)}%</div></div>
+      <div><div class="qname"><b>加權指數</b>TXO 結算標的 ${stamp}</div>
+        <div class="qp ${cls(ix ? ix.chg : 0)}">${ix ? f0(ix.c, 2) : '-'}</div>
+        <div class="qc ${cls(ix ? ix.chg : 0)}">${ix ? `${arrow(ix.chg)} ${f0(Math.abs(ix.chg), 2)}　${sgnTxt(ix.pct, 2)}%` : ''}</div></div>
       <div class="qstats">
-        <div class="kv">開<b>${f0(q.o)}</b></div><div class="kv">高<b class="up">${f0(q.h)}</b></div><div class="kv">低<b class="down">${f0(q.l)}</b></div>
-        <div class="kv">結算<b>${f0(q.st)}</b></div><div class="kv">成交量<b>${f0(q.v)}</b></div><div class="kv">未平倉<b>${f0(q.oi)}</b></div>
-        <div class="kv">加權指數<b>${spot ? f0(spot.c, 2) : '-'}</b></div><div class="kv">基差<b class="${cls(spot ? q.c - spot.c : 0)}">${spot ? sgnTxt(q.c - spot.c, 0) : '-'}</b></div>
+        <div class="kv">開<b>${ix && ix.o ? f0(ix.o, 2) : '-'}</b></div><div class="kv">高<b class="up">${ix && ix.h ? f0(ix.h, 2) : '-'}</b></div><div class="kv">低<b class="down">${ix && ix.l ? f0(ix.l, 2) : '-'}</b></div>
+        <div class="kv">台指期 ${fu.name}<b class="${cls(fu.chg)}">${f0(fu.c)}</b></div><div class="kv">期貨漲跌<b class="${cls(fu.chg)}">${sgnTxt(fu.chg)}（${sgnTxt(fu.pct, 2)}%）</b></div><div class="kv">基差<b class="${cls(ix ? fu.c - ix.c : 0)}">${ix ? sgnTxt(fu.c - ix.c) : '-'}</b></div>
+        <div class="kv">期貨量<b>${f0(lv && lv.fut ? lv.fut.v : q.v)}</b></div><div class="kv">期貨未平倉<b>${f0(q.oi)}</b></div><div class="kv">期貨結算<b>${f0(q.st)}</b></div>
       </div>
-      <div>${Charts.sparkline(closes, q.c >= closes[0])}</div>`;
+      <div>${Charts.sparkline(closes, q.c >= closes[0])}<div class="muted" style="text-align:right">近月期 40 日</div></div>
+      <div class="qnote">${lv ? '盤中即時報價來自期交所行情資訊網（本機版個人使用）。勝率與權利金仍以前一交易日收盤的選擇權結算價計算，收盤後更新。' : '收盤資料（證交所、期交所每日官方收盤），每個交易日 15:10 起自動更新，非盤中即時。'}</div>`;
   }
+
+  // ---------- 本機版盤中即時報價（期交所 MIS，經本機 server.ps1；雲端版無此 API 時自動停用） ----------
+  async function pollLive() {
+    if (S.source !== '即時') return;
+    try {
+      const j = await (await fetch('api/live', { cache: 'no-store' })).json();
+      const list = (j.RtData && j.RtData.QuoteList) || [];
+      const n = v => M.num(v), sp = list.find(x => x.SymbolID === 'TXF-S');
+      const fu = list.filter(x => x.SymbolID !== 'TXF-S' && /-F$/.test(x.SymbolID) && n(x.CLastPrice) > 0)[0];
+      if (!sp || !(n(sp.CLastPrice) > 0)) return;
+      const t = String(sp.CTime || '').padStart(6, '0');
+      S.live = {
+        time: t.slice(0, 2) + ':' + t.slice(2, 4) + ':' + t.slice(4, 6), date: sp.CDate,
+        spot: { c: n(sp.CLastPrice), chg: n(sp.CDiff), pct: n(sp.CDiffRate), o: n(sp.COpenPrice), h: n(sp.CHighPrice), l: n(sp.CLowPrice) },
+        fut: fu ? { c: n(fu.CLastPrice), chg: n(fu.CDiff), pct: n(fu.CDiffRate), v: n(fu.CTotalVolume), name: fu.DispCName } : null
+      };
+      renderQuote();
+    } catch (_) { /* 盤中報價失敗時維持收盤資料 */ }
+  }
+  setInterval(() => { if (!document.hidden) pollLive(); }, 15000);
 
   // 加權指數參考值：證交所收盤（與期貨同日時）；否則以近月期貨扣除選定契約基差近似
   function indexRef(R) {

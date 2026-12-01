@@ -27,6 +27,25 @@ function Get-Bytes([string]$Url, [string]$PostBody = $null) {
     } finally { $wc.Dispose() }
 }
 
+# 期交所行情資訊網（MIS）盤中即時報價：臺指現貨＋各月台指期。僅供本機 server.ps1 個人使用（公開網站轉載即時行情需交易所授權）
+$script:LiveCache = $null; $script:LiveTime = [datetime]::MinValue
+function Get-LiveQuotes {
+    if ($script:LiveCache -and ((Get-Date) - $script:LiveTime).TotalSeconds -lt 5) { return $script:LiveCache }
+    $body = '{"MarketType":"0","SymbolType":"F","KindID":"1","CID":"TXF","ExpireMonth":"","RowSize":"","PageNo":"","SortColumn":"","AscDesc":"A"}'
+    $wc = New-Object System.Net.WebClient
+    try {
+        $wc.Headers.Add('User-Agent', 'Mozilla/5.0 TXO-Analyzer'); $wc.Headers.Add('Content-Type', 'application/json')
+        $txt = $script:Utf8.GetString($wc.UploadData('https://mis.taifex.com.tw/futures/api/getQuoteList', 'POST', $script:Utf8.GetBytes($body)))
+        if ($txt -notmatch '"QuoteList"') { throw '回應格式不符' }
+        $script:LiveCache = $txt; $script:LiveTime = Get-Date
+        return $txt
+    } catch {
+        Write-Log "盤中報價失敗: $($_.Exception.Message)"
+        if ($script:LiveCache) { return $script:LiveCache }
+        return '{"error":"live unavailable"}'
+    } finally { $wc.Dispose() }
+}
+
 function Read-Text([string]$f) { return [System.IO.File]::ReadAllText($f, $script:Utf8) }
 function Save-Text([string]$f, [string]$t) { [System.IO.File]::WriteAllText($f, $t, $script:Utf8) }
 
@@ -151,6 +170,8 @@ function Build-Market([switch]$Force) {
     $largeFut = Filter-JsonLines (Get-CachedText 'LargeFut' ($api + 'OpenInterestOfLargeTradersFutures') 20 -Force:$Force) @('"Contract":"TX"')
     $largeOpt = Filter-JsonLines (Get-CachedText 'LargeOpt' ($api + 'OpenInterestOfLargeTradersOptions') 20 -Force:$Force) @('"Contract":"TXO"')
     $twse     = Ensure-Array (Get-CachedText 'TwseIndex' 'https://openapi.twse.com.tw/v1/indicesReport/MI_5MINS_HIST' 20 -Force:$Force)
+    # 證交所每日收盤行情：加權指數收盤與官方漲跌（TXO 結算標的）
+    $taiexDay = Filter-JsonLines (Get-CachedText 'TwseMiIndex' 'https://openapi.twse.com.tw/v1/exchangeReport/MI_INDEX' 20 -Force:$Force) @('"指數":"發行量加權股價指數"')
     # 證交所官方休市日（TXO 交易日與證交所相同），用於計算剩餘交易日
     $holTxt = Get-CachedText 'TwseHoliday' 'https://openapi.twse.com.tw/v1/holidaySchedule/holidaySchedule' 720 -Force:$Force
     $hol = New-Object System.Collections.Generic.List[string]
@@ -168,7 +189,7 @@ function Build-Market([switch]$Force) {
         '"futCsv":' + (To-JsonString $futCsv) + ',' +
         '"deltaCsv":' + (To-JsonString $delta) + ',' +
         '"opt":' + $opt + ',"futDay":' + $futDay + ',"pcr":' + $pcr + ',"instFut":' + $instFut + ',"instOpt":' + $instOpt +
-        ',"largeFut":' + $largeFut + ',"largeOpt":' + $largeOpt + ',"twseIndex":' + $twse + ',"holidays":' + $holidays + '}'
+        ',"largeFut":' + $largeFut + ',"largeOpt":' + $largeOpt + ',"twseIndex":' + $twse + ',"taiexDay":' + $taiexDay + ',"holidays":' + $holidays + '}'
     $script:MarketCache = $json
     $script:MarketCacheTime = Get-Date
     Write-Log "市場資料完成 ($([math]::Round($json.Length/1024)) KB)"
