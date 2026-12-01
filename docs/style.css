@@ -296,3 +296,5 @@ canvas{width:100%;display:block}
   .leg .side{grid-area:s} .leg .typ{grid-area:t} .leg .kk{grid-area:k} .leg .qq{grid-area:q} .leg .del{grid-area:x} .leg .pm{grid-area:p;text-align:left}
   .bgrid{grid-template-columns:1fr}
 }
+.pill.stale{color:var(--gold);border-color:rgba(255,183,43,.5)}
+.method ul{margin:4px 0;padding-left:18px} .method li{margin:3px 0}

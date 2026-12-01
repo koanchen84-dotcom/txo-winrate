@@ -46,7 +46,11 @@
       S.ts = M.techScore(S.bars, S.ind, S.ch);
       S.sw = M.swings(S.bars, 3, 120);
       if (!S.opts.list.length) throw new Error('查無臺指選擇權資料');
-      $('dataDate').textContent = `資料 ${S.opts.dataDate.slice(5).replace('-', '/')}・更新 ${S.raw.generatedAt.slice(5, 16).replace('-', '/')}・${S.source}`;
+      S.pillText = `資料 ${S.opts.dataDate.slice(5).replace('-', '/')}・更新 ${S.raw.generatedAt.slice(5, 16).replace('-', '/')}・${S.source}`;
+      $('dataDate').textContent = S.pillText;
+      // 網址參數 ?d=到期日（可輸入任意日期，自動對應之後最近的契約）&tab=分頁
+      const qs = new URLSearchParams(location.search), qd = qs.get('d');
+      if (!S.code && qd && /^\d{4}-\d{2}-\d{2}$/.test(qd)) { const c = S.opts.list.find(x => x.expiry >= qd); if (c) { S.code = c.code; if (c.expiry !== qd) setNote(`${qd.slice(5).replace('-', '/')} 不是 TXO 到期日，已採用之後最近的契約：${c.expiry.slice(5).replace('-', '/')} ${c.kind} ${c.code}。`, true); } }
       if (!S.code || !S.opts.list.some(c => c.code === S.code)) S.code = S.opts.list[0].code;
       renderChips();
       if (S.opts.guessed) setNote('⚠ 本次未取得期交所官方到期日/Delta，到期日依契約代碼推算（週三/週五/第三個週三，遇休市順延），Delta 以模型計算。', true);
@@ -162,6 +166,13 @@
     S.R = compute();
     renderQuote(); renderOverview(); renderChain(); renderStrat(); renderTech(); renderChip(); renderMethod();
     drawActive(); requestAnimationFrame(() => requestAnimationFrame(drawActive));
+    updateURL();
+  }
+  // 網址同步目前的到期日與分頁，方便加入書籤／分享
+  function updateURL() {
+    if (!S.R || !history.replaceState) return;
+    const qs = new URLSearchParams(location.search); qs.set('d', S.R.c.expiry); qs.set('tab', S.tab);
+    history.replaceState(null, '', location.pathname + '?' + qs.toString());
   }
   // Canvas 只能在可見分頁繪製
   function drawActive() {
@@ -188,7 +199,7 @@
     document.querySelectorAll('.pane').forEach(p => p.classList.toggle('on', p.dataset.pane === t));
     try { localStorage.setItem('txoTab', t); } catch (_) { }
     if (innerWidth < 760) window.scrollTo({ top: document.querySelector('.expbar').offsetTop, behavior: 'instant' });
-    drawActive();
+    drawActive(); updateURL();
   }
   document.querySelectorAll('[data-tab]').forEach(b => b.addEventListener('click', () => setTab(b.dataset.tab)));
   document.addEventListener('click', e => { const g = e.target.closest('[data-goto]'); if (g) setTab(g.dataset.goto); });
@@ -291,6 +302,15 @@
       <p class="note" style="padding:0;margin-top:8px">本站所有勝率都以「到期結算的加權指數」計算：Sell Put 以結算價高於損益兩平點為勝、Sell Call 以低於損益兩平點為勝。中心價採用選擇權本身推得的遠期指數（已反映該契約到期前的除息與資金成本），不是期貨價格。到期日若遇休市，依規定順延至次一營業日。</p>`;
   }
 
+  // 台灣時間下「此刻應有的最新資料交易日」
+  function expectedDataDate() {
+    const tw = new Date(Date.now() + (new Date().getTimezoneOffset() + 480) * 60000);
+    const d = new Date(tw.getFullYear(), tw.getMonth(), tw.getDate()), mins = tw.getHours() * 60 + tw.getMinutes();
+    if (M.isTradingDay(d) && mins >= 17 * 60 + 30) return M.fmtDate(d);
+    do { d.setDate(d.getDate() - 1); } while (!M.isTradingDay(d));
+    return M.fmtDate(d);
+  }
+
   // ---------- 資料檢核 ----------
   function renderVerify(R) {
     const out = [], add = (lv, t, d) => out.push({ lv, t, d });
@@ -303,9 +323,12 @@
     const ds = { '期貨日K': b[L].date, '期貨日報': futDayDate, '選擇權': dd, 'P/C比': pcrDate, '三大法人': instDate, '加權指數': spotDate };
     const allSame = Object.values(ds).every(v => v === dd);
     add(allSame ? 'ok' : 'warn', '各資料來源日期一致', Object.entries(ds).map(([k, v]) => `${k} ${v.slice(5)}`).join('、'));
-    // 2. 資料新鮮度
-    const today = new Date(); const lagDays = M.tradingDaysBetween(dd, M.fmtDate(today));
-    add(lagDays <= 1 ? 'ok' : lagDays <= 3 ? 'warn' : 'bad', '資料新鮮度', `最新交易日 ${dd}，距今 ${lagDays} 個交易日${lagDays <= 1 ? '（收盤後約 15:00 更新）' : '，可能尚未更新'}`);
+    // 2. 資料新鮮度：依台灣時間推算「此刻應該已有」的最新交易日（交易日 17:30 後應有當日資料；雲端 15:10/17:10/21:10/隔日 08:30 更新）
+    const exp = expectedDataDate(), behind = M.tradingDaysBetween(dd, exp);
+    add(behind === 0 ? 'ok' : behind === 1 ? 'warn' : 'bad', '資料新鮮度', behind === 0 ? `最新交易日 ${dd}，已是目前應有的最新資料` : `資料為 ${dd}，目前應已有 ${exp} 的資料（落後 ${behind} 個交易日），雲端排程可能延遲，可按右上 ↻ 重新整理`);
+    S.stale = behind;
+    $('dataDate').textContent = S.pillText + (behind > 0 ? '・⚠ 資料延遲' : '');
+    $('dataDate').classList.toggle('stale', behind > 0);
     // 3. 官方漲跌核對
     const fr = (raw.futDay || []).find(r => r.TradingSession === '一般' && String(r['ContractMonth(Week)']).trim() === b[L].month);
     if (fr) {
@@ -419,7 +442,7 @@
     h += card('ic', '雙賣區間（勒式）', ic && ic.win, ic ? `${f0(ic.put.k)}P / ${f0(ic.call.k)}C` : '—', ic ? `<div class="payoff">${Charts.payoff([{ type: 'P', k: ic.put.k, prem: ic.put.pp, qty: -1 }, { type: 'C', k: ic.call.k, prem: ic.call.cp, qty: -1 }], d, { be: [ic.put.k - ic.credit, ic.call.k + ic.credit] })}</div>${rows([
       ['同時' + winName, `<b>${pct(ic.win)}</b>`], ['合計權利金', `${f0(ic.credit, 1)} 點 ≈ ${f0(ic.credit * 50)} 元`],
       ['損益兩平', `${f0(ic.put.k - ic.credit)} ～ ${f0(ic.call.k + ic.credit)}`], ['期望值', `<span class="${cls(ic.ev)}">${sgnTxt(ic.ev, 1)} 點</span>`],
-      ['建議保護', `買 ${f0(ic.put.k - 500)}P / ${f0(ic.call.k + 500)}C 成鐵兀鷹`]])}` : none);
+      ['建議保護', `買 ${f0(snapK(ic.put.k - 500, -1))}P / ${f0(snapK(ic.call.k + 500, 1))}C 成鐵兀鷹`]])}` : none);
     $('strategies').innerHTML = h;
     $('anaStrat').innerHTML = analysisText(R).strat;
     renderBuilder();
@@ -637,6 +660,16 @@
       <h4>到期價格分布</h4><p>遠期價以買賣權平價推得；波動率＝ATM IV 50%＋校正後 HV 50%（HV 乘上過去一年「實際波動 ÷ HV 預估」的 RMS 校正係數，上限 1.5；日盤高低價波動因不含夜盤跳空、回測低估約 1.8 倍，不納入）；市場隱含分布由平滑後的波動率微笑以含 skew 修正的數位選擇權公式推得；分布＝常態 55%（依技術分數漂移最多 ±0.35σ）＋歷史波動標準化報酬 45%（保留台股肥尾與偏態）。</p>
       <h4>結算基準</h4><p>依期交所臺指選擇權契約規格：交易標的為臺灣證券交易所發行量加權股價指數，歐式、每點 50 元、現金結算；最後結算價＝到期日證交所收盤前 30 分鐘（13:00～13:30）指數之簡單算術平均。到期契約最後交易日交易至 13:30；到期日遇休市順延至次一營業日。剩餘交易日依證交所官方休市表計算。</p>
       <h4>勝率</h4><p>勝率皆以「到期結算的加權指數」計算。賣方「含權利金」勝率＝到期未越過損益兩平點的機率；「到期價外」＝不被履約機率；買方勝率＝越過損益兩平點的機率。市場隱含勝率以各履約價隱含波動率（波動率微笑）用 Black-76 反推。權利金採期交所結算價。</p>
+      <h4>名詞解釋</h4><ul>
+        <li><b>勝率（含權利金）</b>：到期結算時，這筆交易不賠錢的機率。賣方以「結算價沒越過損益兩平點」為勝。</li>
+        <li><b>勝率（到期價外）</b>：到期時不被履約的機率，沒有把收到的權利金算進去，數字會比含權利金略低。</li>
+        <li><b>模型 vs 市場</b>：模型＝本站技術面與歷史波動的估計；市場＝從選擇權報價反推、交易所價格隱含的機率。模型比市場高，代表技術面認為這筆比市場定價更安全。</li>
+        <li><b>期望值（EV）</b>：把所有可能結果依機率加權平均的損益（點），正數長期較有利；勝率高但 EV 為負，代表偶爾一次大賠會吃掉多次小賺。</li>
+        <li><b>1σ／2σ 區間</b>：到期結算價約有 68%／95% 機率落在此區間內。</li>
+        <li><b>IV／HV</b>：IV 是市場報價隱含的未來波動；HV 是過去實際波動。IV 低於 HV 時權利金相對便宜，對賣方不利。</li>
+        <li><b>Delta</b>：指數漲 1 點、權利金約變動幾點；其絕對值也可粗略視為到期價內的機率。</li>
+        <li><b>遠期價</b>：由同一到期日 Call/Put 價格推得的「市場預期結算指數中心」，已考慮除息。</li>
+        <li><b>Call 牆／Put 牆／最大痛點</b>：未平倉最多的買權／賣權履約價（常被視為壓力／支撐），以及讓買方總價值最小的結算價。</li></ul>
       <h4>免責聲明</h4><p>本工具為統計與技術分析參考，非投資建議。模型無法預測突發事件，賣方策略具虧損遠大於權利金的尾部風險，請務必設定停損並控制部位。</p>`;
   }
 
@@ -671,6 +704,7 @@
   document.querySelectorAll('#viewSeg button').forEach(b => b.addEventListener('click', () => setView(b.dataset.v)));
   let saved = {}; try { saved = { v: localStorage.getItem('txoView'), t: localStorage.getItem('txoTab') }; } catch (_) { }
   setView(saved.v || (innerWidth < 760 ? 'seller' : 'full'));
+  const urlTab = new URLSearchParams(location.search).get('tab'); if (urlTab) saved.t = urlTab;   // 網址指定的分頁優先
   if (saved.t && document.querySelector(`.pane[data-pane="${saved.t}"]`)) { S.tab = saved.t; document.querySelectorAll('[data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === S.tab)); document.querySelectorAll('.pane').forEach(p => p.classList.toggle('on', p.dataset.pane === S.tab)); }
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => { });
   load(false);
