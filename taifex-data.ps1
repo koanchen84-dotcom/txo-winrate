@@ -22,6 +22,7 @@ function Get-Bytes([string]$Url, [string]$PostBody = $null) {
             $wc.Headers.Add('Referer', 'https://www.taifex.com.tw/cht/3/futDailyMarketView')
             return $wc.UploadData($Url, 'POST', [System.Text.Encoding]::ASCII.GetBytes($PostBody))
         }
+        if ($Url -like '*openapi.taifex*') { $wc.Headers.Add('Accept', 'application/json, text/csv;q=0.9, */*;q=0.5') }
         return $wc.DownloadData($Url)
     } finally { $wc.Dispose() }
 }
