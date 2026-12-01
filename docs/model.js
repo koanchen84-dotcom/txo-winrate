@@ -17,11 +17,15 @@ const M = (() => {
   }
   const N = x => 0.5 * (1 + erf(x / Math.SQRT2));
 
-  // 台股休市日（主要假日，用於計算剩餘交易日；如有異動以期交所公告為準）
+  // 台股休市日（平日）。每次載入時另以證交所 OpenAPI 官方休市表補齊（addHolidays）；
+  // 以下為備援：2026/12/25 行憲紀念日（2025/12/25 亦休市，已由歷史資料驗證）＋ 證交所公告之 2027（民國116年）休市日
   const HOLIDAYS = new Set([
-    '2026-12-25', '2027-01-01', '2027-02-04', '2027-02-05', '2027-02-08', '2027-02-09', '2027-02-10', '2027-02-11',
-    '2027-03-01', '2027-04-05', '2027-04-06', '2027-05-01', '2027-06-09', '2027-09-15', '2027-10-11'
+    '2026-12-25',
+    '2027-01-01', '2027-02-02', '2027-02-03', '2027-02-04', '2027-02-05', '2027-02-08', '2027-02-09', '2027-02-10',
+    '2027-03-01', '2027-04-05', '2027-04-06', '2027-04-30', '2027-06-09', '2027-09-15', '2027-09-28',
+    '2027-10-11', '2027-10-25', '2027-12-24', '2027-12-31'
   ]);
+  const addHolidays = arr => { (arr || []).forEach(d => { if (/^\d{4}-\d{2}-\d{2}$/.test(d)) HOLIDAYS.add(d); }); return HOLIDAYS.size; };
   const isTradingDay = d => { const w = d.getDay(); return w !== 0 && w !== 6 && !HOLIDAYS.has(fmtDate(d)); };
   function tradingDaysBetween(fromStr, toStr) { // (from, to] 區間交易日數
     let d = toDate(fromStr), end = toDate(toStr), n = 0;
@@ -344,5 +348,5 @@ const M = (() => {
     return { F, n, s, drift, S, p, below, above, between, eCall, ePut, quant, samples: z.length, median: quant(0.5) };
   }
 
-  return { num, clamp, ymd, toDate, fmtDate, N, isTradingDay, tradingDaysBetween, parseFutures, parseOptions, indicators, swings, chips, techScore, black, impliedVol, impliedForward, smile, buildDistribution, stdev };
+  return { num, clamp, ymd, toDate, fmtDate, N, isTradingDay, addHolidays, tradingDaysBetween, parseFutures, parseOptions, indicators, swings, chips, techScore, black, impliedVol, impliedForward, smile, buildDistribution, stdev };
 })();

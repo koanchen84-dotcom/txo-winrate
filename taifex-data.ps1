@@ -151,13 +151,24 @@ function Build-Market([switch]$Force) {
     $largeFut = Filter-JsonLines (Get-CachedText 'LargeFut' ($api + 'OpenInterestOfLargeTradersFutures') 20 -Force:$Force) @('"Contract":"TX"')
     $largeOpt = Filter-JsonLines (Get-CachedText 'LargeOpt' ($api + 'OpenInterestOfLargeTradersOptions') 20 -Force:$Force) @('"Contract":"TXO"')
     $twse     = Ensure-Array (Get-CachedText 'TwseIndex' 'https://openapi.twse.com.tw/v1/indicesReport/MI_5MINS_HIST' 20 -Force:$Force)
+    # 證交所官方休市日（TXO 交易日與證交所相同），用於計算剩餘交易日
+    $holTxt = Get-CachedText 'TwseHoliday' 'https://openapi.twse.com.tw/v1/holidaySchedule/holidaySchedule' 720 -Force:$Force
+    $hol = New-Object System.Collections.Generic.List[string]
+    try {
+        foreach ($h in ($holTxt | ConvertFrom-Json)) {
+            if ("$($h.Name)" -match '開始交易日|最後交易日' -or "$($h.Weekday)" -match '六|日') { continue }
+            $d = "$($h.Date)"; $y = [int]$d.Substring(0, $d.Length - 4) + 1911
+            $hol.Add('"' + $y + '-' + $d.Substring($d.Length - 4, 2) + '-' + $d.Substring($d.Length - 2) + '"')
+        }
+    } catch { Write-Log "休市日解析失敗: $($_.Exception.Message)" }
+    $holidays = '[' + ($hol -join ',') + ']'
 
     $json = '{' +
         '"generatedAt":' + (To-JsonString ((Get-TwNow).ToString('yyyy-MM-dd HH:mm:ss'))) + ',' +
         '"futCsv":' + (To-JsonString $futCsv) + ',' +
         '"deltaCsv":' + (To-JsonString $delta) + ',' +
         '"opt":' + $opt + ',"futDay":' + $futDay + ',"pcr":' + $pcr + ',"instFut":' + $instFut + ',"instOpt":' + $instOpt +
-        ',"largeFut":' + $largeFut + ',"largeOpt":' + $largeOpt + ',"twseIndex":' + $twse + '}'
+        ',"largeFut":' + $largeFut + ',"largeOpt":' + $largeOpt + ',"twseIndex":' + $twse + ',"holidays":' + $holidays + '}'
     $script:MarketCache = $json
     $script:MarketCacheTime = Get-Date
     Write-Log "市場資料完成 ($([math]::Round($json.Length/1024)) KB)"

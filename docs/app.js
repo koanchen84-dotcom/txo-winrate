@@ -38,6 +38,8 @@
       S.bars = M.parseFutures(S.raw.futCsv, S.raw.futDay);
       if (S.bars.length < 70) throw new Error('台指期歷史資料不足（' + S.bars.length + ' 天）');
       S.ind = M.indicators(S.bars);
+      S.holCount = (S.raw.holidays || []).length;
+      M.addHolidays(S.raw.holidays);   // 證交所官方休市日（須在計算到期日/交易日前載入）
       S.opts = M.parseOptions(S.raw.opt, S.raw.deltaCsv);
       S.ch = M.chips(S.raw);
       S.ts = M.techScore(S.bars, S.ind, S.ch);
@@ -206,6 +208,13 @@
       <div>${Charts.sparkline(closes, q.c >= closes[0])}</div>`;
   }
 
+  // 加權指數參考值：證交所收盤（與期貨同日時）；否則以近月期貨扣除選定契約基差近似
+  function indexRef(R) {
+    const b = S.bars, q = b[b.length - 1], spot = S.ch.spot.length ? S.ch.spot[S.ch.spot.length - 1] : null;
+    if (spot && spot.date === q.date) return { now: spot.c, basis: q.c - spot.c, label: '加權', exact: true, date: spot.date };
+    return { now: q.c + R.basisAdj, basis: -R.basisAdj, label: '指數≈', exact: false, date: q.date };
+  }
+
   // ---------- 總覽 ----------
   function renderOverview() {
     const R = S.R, ts = S.ts, d = R.dist, lab = scoreLabel(ts.score);
@@ -239,13 +248,13 @@
     const ivhv = R.sm.atm - R.hvA;
     $('volViz').innerHTML = vb('ATM 隱含波動率 IV', R.sm.atm, 'var(--accent)') + vb('歷史波動 HV20', R.hvA, 'var(--accent2)') + vb('歷史波動 HV60', R.hv60A, '#6b8fd6') + vb('高低價波動 Parkinson', R.pkA, '#8a7bd1') +
       `<div class="vtag">${!(R.sm.atm > 0) ? '無法取得隱含波動率' : ivhv > 0.03 ? '🟠 IV 高於實際波動 → <b>權利金偏貴，有利賣方</b>' : ivhv < -0.03 ? '🔵 IV 低於實際波動 → <b>權利金偏便宜，賣方需謹慎</b>' : '⚪ IV 與實際波動接近，定價合理'}</div>`;
-    // 價位階梯
-    const c = S.bars[S.bars.length - 1].c, adj = R.basisAdj, lv = [];
-    R.res.slice().reverse().forEach((x, i) => lv.push({ t: '壓力' + (R.res.length - i), p: x.p, cls: 'res' }));
-    if (R.callWall) lv.push({ t: 'Call牆', p: R.callWall.k - adj, cls: 'res', note: '選擇權' });
-    lv.push({ t: '現價', p: c, cls: 'now' });
-    if (R.putWall) lv.push({ t: 'Put牆', p: R.putWall.k - adj, cls: 'sup', note: '選擇權' });
-    R.sup.forEach((x, i) => lv.push({ t: '支撐' + (i + 1), p: x.p, cls: 'sup' }));
+    // 價位階梯：統一換算成「加權指數點位」（TXO 結算標的）。期貨波段高低點 − 當日期現貨基差；選擇權履約價本身即指數點位
+    const ix = indexRef(R), c = ix.now, lv = [];
+    R.res.slice().reverse().forEach((x, i) => lv.push({ t: '壓力' + (R.res.length - i), p: x.p - ix.basis, cls: 'res' }));
+    if (R.callWall) lv.push({ t: 'Call牆', p: R.callWall.k, cls: 'res' });
+    lv.push({ t: ix.label, p: c, cls: 'now' });
+    if (R.putWall) lv.push({ t: 'Put牆', p: R.putWall.k, cls: 'sup' });
+    R.sup.forEach((x, i) => lv.push({ t: '支撐' + (i + 1), p: x.p - ix.basis, cls: 'sup' }));
     lv.sort((a, b) => b.p - a.p);
     $('ladder').innerHTML = `<div class="ladder">${lv.map(x => `<div class="lrow ${x.cls}"><span class="tg">${x.t}</span><span class="p">${f0(x.p)}</span><span class="dist ${cls(x.p - c)}">${x.cls === 'now' ? '' : sgnTxt((x.p / c - 1) * 100, 1) + '%'}</span></div>`).join('')}</div>`;
     // 推薦策略迷你
@@ -259,7 +268,21 @@
     $('scoreBadge').className = 'badge ' + lab.c; $('scoreBadge').textContent = `${sgnTxt(ts.score * 100)}｜${lab.t}`;
     const A = analysisText(R);
     $('anaSummary').innerHTML = A.summary;
+    renderSettle(R);
     renderVerify(R);
+  }
+
+  // ---------- 結算規則（依期交所臺指選擇權契約規格） ----------
+  function renderSettle(R) {
+    const ix = indexRef(R);
+    $('settleSub').textContent = `${R.c.code}・${R.c.expiry.replace(/-/g, '/')}（週${weekday(R.c.expiry)}）`;
+    $('settleRule').innerHTML = `<div class="rv-rows">
+        <div>結算標的<b>臺灣加權股價指數</b></div><div>履約型態<b>歐式（到期日自動履約）</b></div>
+        <div>最後交易日<b>${R.c.expiry.slice(5).replace('-', '/')} 13:30 止</b></div><div>契約乘數<b>每點 50 元</b></div>
+        <div>最後結算價<b>13:00～13:30 指數簡單平均</b></div><div>交割方式<b>現金結算</b></div>
+        <div>加權指數（${ix.date.slice(5)}）<b>${f0(ix.now, 2)}${ix.exact ? '' : '（估）'}</b></div><div>選定契約隱含遠期<b>${f0(R.F)}</b></div>
+      </div>
+      <p class="note" style="padding:0;margin-top:8px">本站所有勝率都以「到期結算的加權指數」計算：Sell Put 以結算價高於損益兩平點為勝、Sell Call 以低於損益兩平點為勝。中心價採用選擇權本身推得的遠期指數（已反映該契約到期前的除息與資金成本），不是期貨價格。到期日若遇休市，依規定順延至次一營業日。</p>`;
   }
 
   // ---------- 資料檢核 ----------
@@ -308,6 +331,8 @@
     let maxGap = 0, gapAt = '';
     for (let i = 1; i < b.length; i++) { const g = Math.round((M.toDate(b[i].date) - M.toDate(b[i - 1].date)) / 864e5); if (g > maxGap) { maxGap = g; gapAt = b[i - 1].date + '→' + b[i].date; } }
     add(maxGap <= 14 ? 'ok' : 'warn', '期貨歷史資料完整', `${b.length} 個交易日（${b[0].date} ～ ${b[L].date}），最長休市 ${maxGap} 天（${gapAt}${maxGap > 5 ? '，春節/連假' : ''}）${maxGap <= 14 ? '，無缺漏' : '，可能缺資料'}`);
+    // 休市日來源
+    add(S.holCount > 0 ? 'ok' : 'warn', '休市日（剩餘交易日計算）', S.holCount > 0 ? `已載入證交所官方休市表 ${S.holCount} 天；距到期 ${R.n} 個交易日` : '未取得證交所休市表，改用內建休市日（已含 2026/12/25 與 2027 年公告）');
     // 10. 籌碼資料
     const miss = []; if (!S.ch.foreignFut) miss.push('三大法人期貨'); if (!S.ch.foreignOpt) miss.push('三大法人選擇權'); if (!S.ch.pcr.length) miss.push('P/C 比'); if (!S.ch.largeFut) miss.push('大額交易人');
     add(miss.length ? 'warn' : 'ok', '籌碼資料齊全', miss.length ? '缺：' + miss.join('、') : '三大法人、P/C 比、大額交易人皆已取得');
@@ -450,7 +475,7 @@
     const quad = (dp, doi) => dp > 0 ? (doi > 0 ? '價漲＋未平倉增：<b class="up">新多進場</b>' : '價漲＋未平倉減：<b>空單回補</b>，續航力待觀察')
       : (doi > 0 ? '價跌＋未平倉增：<b class="down">新空進場</b>' : '價跌＋未平倉減：<b>多單了結</b>');
     const ff = ch.foreignFut, fo = ch.foreignOpt, lf = ch.largeFut, pcr = ch.pcr, p0 = pcr[pcr.length - 1], p5 = pcr[Math.max(0, pcr.length - 6)];
-    const ivhv = R.sm.atm - R.hvA, adj = R.basisAdj;
+    const ivhv = R.sm.atm - R.hvA, adj = R.basisAdj, ix = indexRef(R);
     const volRegime = !(R.sm.atm > 0) ? '無法取得隱含波動率' : ivhv > 0.03 ? `IV 高於實際波動 ${pct(ivhv)}，<b>權利金偏貴，有利賣方收租</b>` : ivhv < -0.03 ? `IV 低於實際波動 ${pct(-ivhv)}，<b>權利金偏便宜，賣方風險報酬較差</b>` : 'IV 與實際波動接近，權利金定價合理';
     const sec = (t, body) => `<div class="sec"><h3>${t}</h3>${body}</div>`;
     const summary = `<p>資料日期 <b>${R.dataDate}</b>，台指期近月（${b[L].month}）收 <b>${f0(c)}</b>，<span class="${cls(b[L].chg)}">${sgnTxt(b[L].chg)} 點（${sgnTxt(b[L].chgPct, 2)}%）</span>，全月份成交量為 20 日均量的 ${vr.toFixed(2)} 倍。七大面向技術分數 <b class="${cls(ts.score)}">${sgnTxt(ts.score * 100)}</b>，判讀「<b>${lab.t}</b>」。</p>
@@ -464,9 +489,9 @@
         ${fo ? `<li>外資選擇權 Call 淨 ${sgnTxt(fo.callNetVal / 1e5, 1)} 億、Put 淨 ${sgnTxt(fo.putNetVal / 1e5, 1)} 億 → ${fo.callNetVal - fo.putNetVal > 0 ? '<span class="up">偏多</span>' : '<span class="down">偏空</span>'}。</li>` : ''}
         ${p0 ? `<li>P/C 未平倉比 ${p0.oiR.toFixed(1)}%（5 日前 ${p5.oiR.toFixed(1)}%）${p0.oiR > 100 ? '，Put 未平倉多，下檔支撐強' : p0.oiR < 70 ? '，Put 未平倉偏少，下檔籌碼支撐薄弱' : ''}。</li>` : ''}
         ${lf ? `<li>大額交易人前十大淨部位 ${sgnTxt(lf.top10Net)} 口（特定法人 ${sgnTxt(lf.top10NetInst)}）。</li>` : ''}</ul>`) +
-      sec('⑥ 關鍵價位', `<ul><li>壓力：${R.res.length ? R.res.map(x => `${f0(x.p)}（${x.date.slice(5)} 波段高）`).join('、') : '近 120 日無更高波段高點'}；布林上軌 ${f0(ind.bbU[L])}</li>
-        <li>支撐：${R.sup.length ? R.sup.map(x => `${f0(x.p)}（${x.date.slice(5)} 波段低）`).join('、') : '近 120 日無更低波段低點'}；MA20 ${f0(ma('ma20'))}、布林下軌 ${f0(ind.bbL[L])}</li>
-        <li>選擇權：Call 牆 <b>${R.callWall ? f0(R.callWall.k) : '-'}</b>、Put 牆 <b>${R.putWall ? f0(R.putWall.k) : '-'}</b>、最大痛點 ${f0(R.maxPain)}（履約價為指數點位，與近月期貨差約 ${sgnTxt(adj)} 點）。</li></ul>`);
+      sec('⑥ 關鍵價位', `<p class="muted">期貨價格括號內為換算的加權指數點位（扣除期現貨基差 ${sgnTxt(ix.basis)} 點），選擇權結算以加權指數為準。</p><ul><li>壓力：${R.res.length ? R.res.map(x => `${f0(x.p)}（≈指數 ${f0(x.p - ix.basis)}，${x.date.slice(5)} 波段高）`).join('、') : '近 120 日無更高波段高點'}；布林上軌 ${f0(ind.bbU[L])}</li>
+        <li>支撐：${R.sup.length ? R.sup.map(x => `${f0(x.p)}（≈指數 ${f0(x.p - ix.basis)}，${x.date.slice(5)} 波段低）`).join('、') : '近 120 日無更低波段低點'}；MA20 ${f0(ma('ma20'))}、布林下軌 ${f0(ind.bbL[L])}</li>
+        <li>選擇權（指數點位）：Call 牆 <b>${R.callWall ? f0(R.callWall.k) : '-'}</b>、Put 牆 <b>${R.putWall ? f0(R.putWall.k) : '-'}</b>、最大痛點 ${f0(R.maxPain)}。</li></ul>`);
     const sc = ts.score, pref = sc >= 0.15 ? 'put' : sc <= -0.15 ? 'call' : 'both', winName = R.def === 'otm' ? '不被履約機率' : '獲利機率', tgt = pct(R.target, 0);
     const sp = R.spC, scc = R.scC, ic = R.ic;
     let strat = pref === 'put' ? `<p>技術面偏多（${sgnTxt(sc * 100)}），<b>主策略：賣出價外 Put（或牛市價差）</b>，利用下檔支撐收權利金；不建議逆勢裸賣近價 Call。</p>`
@@ -476,7 +501,7 @@
     strat += scc ? `<p>• Sell Call <b>${f0(scc.k)}</b>：權利金 ${f0(scc.cp, 1)}，模型${winName} <b>${pct(scc.scW)}</b>（市場 ${pct(scc.scM)}），期望值 ${sgnTxt(scc.scEV, 1)} 點${R.res[0] ? (scc.k - adj >= R.res[0].p ? '，位於第一壓力之上 ✓' : '，<span class="up">仍在第一壓力之下，留意突破風險</span>') : ''}。</p>` : `<p>• Sell Call：門檻 ${tgt} 下無合適履約價。</p>`;
     if (ic) strat += `<p>• 雙賣 ${f0(ic.put.k)}P / ${f0(ic.call.k)}C：收 ${f0(ic.credit, 1)} 點，兩側同時${R.def === 'otm' ? '不被履約' : '獲利'} <b>${pct(ic.win)}</b>，建議加買外側成鐵兀鷹鎖住最大虧損。</p>`;
     if ((sp && !R.spEVok) || (scc && !R.scEVok)) strat += `<p class="warn">⚠ 模型估計波動（${pct(R.sigA)}）高於市場隱含（${pct(R.sm.atm)}）：勝率高不等於划算，建議降低口數或改價差單。</p>`;
-    strat += `<p><b>風險控管</b>：① 虧損達權利金 2～3 倍或指數有效跌破/突破關鍵價即停損；② ${R.n <= 3 ? '距到期僅 ' + R.n + ' 個交易日，Gamma 風險極高，部位宜小' : '距到期 ' + R.n + ' 個交易日，可分批建倉並隨指數調整'}；③ 保證金使用率建議 < 30～40%；④ 結算以到期日 13:30 前加權指數計算，留意前一晚美股與重大事件。</p>`;
+    strat += `<p><b>風險控管</b>：① 虧損達權利金 2～3 倍或指數有效跌破/突破關鍵價即停損；② ${R.n <= 3 ? '距到期僅 ' + R.n + ' 個交易日，Gamma 風險極高，部位宜小' : '距到期 ' + R.n + ' 個交易日，可分批建倉並隨指數調整'}；③ 保證金使用率建議 < 30～40%；④ 最後結算價＝到期日 13:00～13:30 加權指數簡單平均，最後半小時的大單可能影響結算，留意前一晚美股與重大事件。</p>`;
     return { summary, tech, chip, strat };
   }
 
@@ -485,7 +510,8 @@
       <h4>資料</h4><p>台指期（TX）近 13 個月日資料取自期交所「期貨每日交易行情下載」，以每日成交量最大的單月契約串成連續月。<b>K 線、均線、指標、支撐壓力皆用實際成交價</b>（與看盤軟體一致）；報酬率與波動率統計則用換月回溯調整價，避免換月價差被誤判為漲跌。漲跌＝收盤 − 同契約前一日結算價（與期交所公告一致）。選擇權行情、官方 Delta 與到期日、P/C 比、三大法人、大額交易人來自期交所 OpenAPI；加權指數來自證交所 OpenAPI。</p>
       <h4>技術綜合分數</h4><p>均線趨勢 25%、MACD 15%、RSI 10%、KD 10%、布林位置 10%、價量/未平倉（全月份）15%、籌碼 15%。RSI/布林在極端區轉為均值回歸訊號。</p>
       <h4>到期價格分布</h4><p>遠期價以買賣權平價推得；波動率＝ATM IV 50%＋HV 25%＋Parkinson 25%；分布＝常態 55%（依技術分數漂移最多 ±0.35σ）＋歷史波動標準化報酬 45%（保留台股肥尾與偏態）。</p>
-      <h4>勝率</h4><p>賣方「含權利金」勝率＝到期未越過損益兩平點的機率；「到期價外」＝不被履約機率；買方勝率＝越過損益兩平點的機率。市場隱含勝率以各履約價隱含波動率（波動率微笑）用 Black-76 反推。權利金採期交所結算價。</p>
+      <h4>結算基準</h4><p>依期交所臺指選擇權契約規格：交易標的為臺灣證券交易所發行量加權股價指數，歐式、每點 50 元、現金結算；最後結算價＝到期日證交所收盤前 30 分鐘（13:00～13:30）指數之簡單算術平均。到期契約最後交易日交易至 13:30；到期日遇休市順延至次一營業日。剩餘交易日依證交所官方休市表計算。</p>
+      <h4>勝率</h4><p>勝率皆以「到期結算的加權指數」計算。賣方「含權利金」勝率＝到期未越過損益兩平點的機率；「到期價外」＝不被履約機率；買方勝率＝越過損益兩平點的機率。市場隱含勝率以各履約價隱含波動率（波動率微笑）用 Black-76 反推。權利金採期交所結算價。</p>
       <h4>免責聲明</h4><p>本工具為統計與技術分析參考，非投資建議。模型無法預測突發事件，賣方策略具虧損遠大於權利金的尾部風險，請務必設定停損並控制部位。</p>`;
   }
 

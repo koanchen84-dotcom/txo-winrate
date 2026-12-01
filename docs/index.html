@@ -12,7 +12,7 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon.svg">
 <title>台指選擇權 履約價勝率分析</title>
-<link rel="stylesheet" href="style.css?v=5">
+<link rel="stylesheet" href="style.css?v=6">
 </head>
 <body>
 <header class="appbar">
@@ -39,10 +39,11 @@
       <div class="card"><div class="card-h"><h2>多空綜合判讀</h2></div><div id="gauge"></div><div id="factorBars"></div></div>
       <div class="card"><div class="card-h"><h2>到期價格預估</h2><span class="muted" id="rangeSub"></span></div><div id="rangeViz"></div></div>
       <div class="card"><div class="card-h"><h2>波動率</h2></div><div id="volViz"></div></div>
-      <div class="card"><div class="card-h"><h2>關鍵價位</h2><span class="muted">期貨實際價</span></div><div id="ladder"></div></div>
+      <div class="card"><div class="card-h"><h2>關鍵價位</h2><span class="muted">加權指數點位</span></div><div id="ladder"></div></div>
     </div>
     <div class="card"><div class="card-h"><h2>推薦策略</h2><button class="link" data-goto="strat">看損益圖 ›</button></div><div id="stratMini" class="stratmini"></div></div>
     <div class="card"><div class="card-h"><h2>盤勢總結</h2><span id="scoreBadge" class="badge"></span></div><div id="anaSummary" class="prose"></div></div>
+    <div class="card"><div class="card-h"><h2>結算規則（期交所官方）</h2><span class="muted" id="settleSub"></span></div><div id="settleRule"></div></div>
     <div class="card"><div class="card-h"><h2>資料檢核</h2><span id="verifyBadge" class="badge"></span></div><div id="verify"></div></div>
     <div class="card method"><details><summary>模型方法說明與免責聲明</summary><div id="methodText"></div></details></div>
   </div>
@@ -120,8 +121,8 @@
 <div id="loading" class="loading"><div class="spinner"></div><p>正在讀取期交所最新資料…</p></div>
 <div id="tooltip" class="tooltip"></div>
 
-<script src="model.js?v=5"></script>
-<script src="charts.js?v=5"></script>
-<script src="app.js?v=5"></script>
+<script src="model.js?v=6"></script>
+<script src="charts.js?v=6"></script>
+<script src="app.js?v=6"></script>
 </body>
 </html>
