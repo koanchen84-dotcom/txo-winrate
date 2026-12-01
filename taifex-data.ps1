@@ -1,0 +1,157 @@
+﻿# 共用資料抓取函式庫：期交所(TAIFEX) / 證交所 OpenAPI
+# 相容 Windows PowerShell 5.1（本機）與 PowerShell 7（GitHub Actions / Linux）
+# 使用前請先設定 $script:CacheDir
+
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+try { [System.Text.Encoding]::RegisterProvider([System.Text.CodePagesEncodingProvider]::Instance) } catch { }
+$script:Utf8 = New-Object System.Text.UTF8Encoding($false)
+$script:Big5 = [System.Text.Encoding]::GetEncoding(950)
+$script:MarketCache = $null
+$script:MarketCacheTime = [datetime]::MinValue
+
+function Write-Log($msg) { Write-Host ("[{0}] {1}" -f (Get-Date -Format 'HH:mm:ss'), $msg) }
+
+function Get-TwNow { [System.TimeZoneInfo]::ConvertTimeBySystemTimeZoneId([datetime]::UtcNow, $(if ($IsLinux -or $IsMacOS) { 'Asia/Taipei' } else { 'Taipei Standard Time' })) }
+
+function Get-Bytes([string]$Url, [string]$PostBody = $null) {
+    $wc = New-Object System.Net.WebClient
+    $wc.Headers.Add('User-Agent', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) TXO-Analyzer')
+    try {
+        if ($PostBody) {
+            $wc.Headers.Add('Content-Type', 'application/x-www-form-urlencoded')
+            $wc.Headers.Add('Referer', 'https://www.taifex.com.tw/cht/3/futDailyMarketView')
+            return $wc.UploadData($Url, 'POST', [System.Text.Encoding]::ASCII.GetBytes($PostBody))
+        }
+        return $wc.DownloadData($Url)
+    } finally { $wc.Dispose() }
+}
+
+function Read-Text([string]$f) { return [System.IO.File]::ReadAllText($f, $script:Utf8) }
+function Save-Text([string]$f, [string]$t) { [System.IO.File]::WriteAllText($f, $t, $script:Utf8) }
+
+# OpenAPI 文字（UTF-8），檔案快取 N 分鐘；失敗時退回舊快取
+function Get-CachedText([string]$Name, [string]$Url, [int]$MaxAgeMin = 20, [switch]$Force) {
+    $f = Join-Path $script:CacheDir "$Name.txt"
+    if (-not $Force -and (Test-Path $f) -and ((Get-Date) - (Get-Item $f).LastWriteTime).TotalMinutes -lt $MaxAgeMin) { return Read-Text $f }
+    try {
+        $txt = $script:Utf8.GetString((Get-Bytes $Url))
+        if ($txt.Length -gt 0 -and $txt[0] -eq [char]0xFEFF) { $txt = $txt.Substring(1) }
+        if ($txt.Trim().Length -lt 2) { throw '空白回應' }
+        Save-Text $f $txt
+        Write-Log "下載 $Name ($($txt.Length) chars)"
+        return $txt
+    } catch {
+        Write-Log "下載失敗 $Name : $($_.Exception.Message)"
+        if (Test-Path $f) { return Read-Text $f }
+        return ''
+    }
+}
+
+# 台指期(TX) 每日行情 CSV（一次一個月）。歷史月份永久快取，近期月份 60 分鐘
+function Get-FutMonth([datetime]$MonthStart, [switch]$Force) {
+    $tag = $MonthStart.ToString('yyyyMM')
+    $f = Join-Path $script:CacheDir "fut_TX_$tag.csv"
+    $now = Get-TwNow
+    $isRecent = ($tag -eq $now.ToString('yyyyMM')) -or ($tag -eq $now.AddDays(-7).ToString('yyyyMM'))
+    if (Test-Path $f) {
+        $age = ((Get-Date) - (Get-Item $f).LastWriteTime).TotalMinutes
+        if (-not $isRecent) { return Read-Text $f }
+        if (-not $Force -and $age -lt 60) { return Read-Text $f }
+    }
+    $end = $MonthStart.AddMonths(1).AddDays(-1)
+    if ($end -gt $now.Date) { $end = $now.Date }
+    $body = 'down_type=1&commodity_id=TX&commodity_id2=&queryStartDate={0}&queryEndDate={1}' -f `
+        [uri]::EscapeDataString($MonthStart.ToString('yyyy/MM/dd')), [uri]::EscapeDataString($end.ToString('yyyy/MM/dd'))
+    try {
+        $txt = $script:Big5.GetString((Get-Bytes 'https://www.taifex.com.tw/cht/3/futDataDown' $body))
+        if ($txt -notmatch '交易日期') { throw '回傳非 CSV' }
+        $lines = @($txt -split "`r?`n" | Where-Object { $_ -match ',一般,' -and $_ -notmatch '/\d{6}' })
+        # 保留舊檔中（由 OpenAPI 補進、下載檔尚未包含）的日期
+        if (Test-Path $f) {
+            $have = @{}; foreach ($l in $lines) { $have[($l -split ',')[0] + '|' + ($l -split ',')[2].Trim()] = 1 }
+            foreach ($l in ((Read-Text $f) -split "`n")) { if ($l -and -not $have.ContainsKey(($l -split ',')[0] + '|' + ($l -split ',')[2].Trim())) { $lines += $l } }
+        }
+        $out = ($lines -join "`n")
+        Save-Text $f $out
+        Write-Log "下載 TX 期貨 $tag ($($lines.Count) 筆)"
+        return $out
+    } catch {
+        Write-Log "TX 期貨 $tag 失敗: $($_.Exception.Message)"
+        if (Test-Path $f) { return Read-Text $f }
+        return ''
+    }
+}
+
+# 把 OpenAPI 最新一日 TX 行情補進月檔（即使期交所下載頁被擋，歷史仍會逐日累積）
+function Merge-FutDay([string]$FutDayJson) {
+    if (-not $FutDayJson -or $FutDayJson -eq '[]') { return }
+    try { $rows = $FutDayJson | ConvertFrom-Json } catch { return }
+    foreach ($r in $rows) {
+        $m = "$($r.'ContractMonth(Week)')".Trim()
+        if ($r.TradingSession -ne '一般' -or $m -notmatch '^\d{6}$' -or $r.Open -eq '-') { continue }
+        $d = "$($r.Date)"; $date = $d.Substring(0, 4) + '/' + $d.Substring(4, 2) + '/' + $d.Substring(6, 2)
+        $f = Join-Path $script:CacheDir ("fut_TX_" + $d.Substring(0, 6) + ".csv")
+        $txt = if (Test-Path $f) { Read-Text $f } else { '' }
+        if ($txt -match [regex]::Escape("$date,TX,$m")) { continue }
+        $line = "$date,TX,$m,$($r.Open),$($r.High),$($r.Low),$($r.Last),$($r.Change),$($r.'%'),$($r.Volume),$($r.SettlementPrice),$($r.OpenInterest),$($r.BestBid),$($r.BestAsk),,,,一般,,"
+        Save-Text $f ($(if ($txt) { $txt + "`n" } else { '' }) + $line)
+    }
+}
+
+function Filter-JsonLines([string]$Text, [string[]]$MustContain) {
+    if (-not $Text) { return '[]' }
+    $keep = New-Object System.Collections.Generic.List[string]
+    foreach ($line in ($Text -split "`n")) {
+        $ok = $true
+        foreach ($m in $MustContain) { if ($line.IndexOf($m) -lt 0) { $ok = $false; break } }
+        if (-not $ok) { continue }
+        $s = $line.Trim().TrimStart('[').TrimEnd(']').TrimEnd(',').Trim()
+        if ($s.StartsWith('{') -and $s.EndsWith('}')) { $keep.Add($s) }
+    }
+    return '[' + ($keep -join ',') + ']'
+}
+
+function To-JsonString([string]$s) {
+    if ($null -eq $s) { $s = '' }
+    return '"' + $s.Replace('\', '\\').Replace('"', '\"').Replace("`r", '').Replace("`n", '\n').Replace("`t", '\t') + '"'
+}
+function Ensure-Array([string]$t) { if ($t -and $t.TrimStart().StartsWith('[')) { return $t } return '[]' }
+
+function Build-Market([switch]$Force) {
+    if (-not $Force -and $script:MarketCache -and ((Get-Date) - $script:MarketCacheTime).TotalMinutes -lt 15) { return $script:MarketCache }
+    Write-Log '組合市場資料...'
+    $api = 'https://openapi.taifex.com.tw/v1/'
+
+    $futDayTxt = Get-CachedText 'DailyMarketReportFut' ($api + 'DailyMarketReportFut') 20 -Force:$Force
+    $futDay = Filter-JsonLines $futDayTxt @('"Contract":"TX"')
+
+    $m0 = (Get-TwNow).Date.AddDays(1 - (Get-TwNow).Day)
+    $futParts = @()
+    for ($i = 12; $i -ge 0; $i--) { $futParts += (Get-FutMonth $m0.AddMonths(-$i) -Force:$Force) }
+    Merge-FutDay $futDay
+    $futParts[$futParts.Count - 1] = Get-FutMonth $m0       # 重新讀取（含剛補進的資料）
+    $futCsv = ($futParts | Where-Object { $_ }) -join "`n"
+
+    $optTxt = Get-CachedText 'DailyMarketReportOpt' ($api + 'DailyMarketReportOpt') 20 -Force:$Force
+    $opt = Filter-JsonLines $optTxt @('"Contract":"TXO"', '"TradingSession":"一般"')
+    $deltaTxt = Get-CachedText 'DailyOptionsDelta' ($api + 'DailyOptionsDelta') 20 -Force:$Force
+    $delta = (($deltaTxt -split "`r?`n") | Where-Object { $_ -like 'TXO,*' }) -join "`n"
+
+    $pcr      = Ensure-Array (Get-CachedText 'PutCallRatio' ($api + 'PutCallRatio') 20 -Force:$Force)
+    $instFut  = Filter-JsonLines (Get-CachedText 'InstFut' ($api + 'MarketDataOfMajorInstitutionalTradersDetailsOfFuturesContractsBytheDate') 20 -Force:$Force) @('"ContractCode":"臺股期貨"')
+    $instOpt  = Filter-JsonLines (Get-CachedText 'InstOpt' ($api + 'MarketDataOfMajorInstitutionalTradersDetailsOfCallsAndPutsBytheDate') 20 -Force:$Force) @('"ContractCode":"臺指選擇權"')
+    $largeFut = Filter-JsonLines (Get-CachedText 'LargeFut' ($api + 'OpenInterestOfLargeTradersFutures') 20 -Force:$Force) @('"Contract":"TX"')
+    $largeOpt = Filter-JsonLines (Get-CachedText 'LargeOpt' ($api + 'OpenInterestOfLargeTradersOptions') 20 -Force:$Force) @('"Contract":"TXO"')
+    $twse     = Ensure-Array (Get-CachedText 'TwseIndex' 'https://openapi.twse.com.tw/v1/indicesReport/MI_5MINS_HIST' 20 -Force:$Force)
+
+    $json = '{' +
+        '"generatedAt":' + (To-JsonString ((Get-TwNow).ToString('yyyy-MM-dd HH:mm:ss'))) + ',' +
+        '"futCsv":' + (To-JsonString $futCsv) + ',' +
+        '"deltaCsv":' + (To-JsonString $delta) + ',' +
+        '"opt":' + $opt + ',"futDay":' + $futDay + ',"pcr":' + $pcr + ',"instFut":' + $instFut + ',"instOpt":' + $instOpt +
+        ',"largeFut":' + $largeFut + ',"largeOpt":' + $largeOpt + ',"twseIndex":' + $twse + '}'
+    $script:MarketCache = $json
+    $script:MarketCacheTime = Get-Date
+    Write-Log "市場資料完成 ($([math]::Round($json.Length/1024)) KB)"
+    return $json
+}

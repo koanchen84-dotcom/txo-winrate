@@ -1,0 +1,12 @@
+{
+  "name": "台指選擇權 履約價勝率分析",
+  "short_name": "TXO勝率",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0d1117",
+  "theme_color": "#0f172a",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

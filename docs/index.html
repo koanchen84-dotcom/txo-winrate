@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f172a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="TXO勝率">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<title>台指選擇權 履約價勝率分析</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="logo">TXO</span>
+    <div>
+      <h1>台指選擇權 履約價勝率分析</h1>
+      <p class="sub">技術線圖 × 價量 × 籌碼 × 波動率 綜合模型　|　資料來源：臺灣期貨交易所、臺灣證券交易所 OpenAPI</p>
+    </div>
+  </div>
+  <div class="status">
+    <span id="dataDate" class="pill">載入中…</span>
+    <button id="btnRefresh" class="btn ghost" title="強制重新抓取交易所最新資料">↻ 更新資料</button>
+  </div>
+</header>
+
+<main>
+  <section class="card controls">
+    <div class="ctl">
+      <label for="expiryInput">到期日</label>
+      <input type="date" id="expiryInput">
+    </div>
+    <div class="ctl">
+      <label for="contractSel">對應契約</label>
+      <select id="contractSel"></select>
+    </div>
+    <div class="ctl">
+      <label for="winDef">勝率定義</label>
+      <select id="winDef">
+        <option value="be">含權利金（到期獲利機率）</option>
+        <option value="otm">到期價外（不被履約機率）</option>
+      </select>
+    </div>
+    <div class="ctl">
+      <label for="target">建議勝率門檻 <b id="targetVal">80%</b></label>
+      <input type="range" id="target" min="60" max="95" step="1" value="80">
+    </div>
+    <div class="ctl">
+      <label for="rangeSel">履約價範圍</label>
+      <select id="rangeSel">
+        <option value="2">±2σ</option>
+        <option value="2.5" selected>±2.5σ</option>
+        <option value="3">±3σ</option>
+        <option value="4">±4σ</option>
+      </select>
+    </div>
+    <div class="ctl">
+      <label for="stepSel">履約價間距</label>
+      <select id="stepSel">
+        <option value="auto" selected>自動</option>
+        <option value="50">50</option>
+        <option value="100">100</option>
+        <option value="200">200</option>
+        <option value="500">500</option>
+      </select>
+    </div>
+    <p id="expiryNote" class="note"></p>
+  </section>
+
+  <section id="kpis" class="kpis"></section>
+
+  <section class="grid2">
+    <div class="card">
+      <div class="card-h"><h2>台指期近月 日K（連續月・換月價差調整）</h2>
+        <div class="legend"><i class="lg ma5"></i>MA5 <i class="lg ma20"></i>MA20 <i class="lg ma60"></i>MA60 <i class="lg bb"></i>布林(20,2) <i class="lg em"></i>到期預期區間(1σ)</div>
+      </div>
+      <canvas id="chartMain" height="430"></canvas>
+      <canvas id="chartInd" height="150"></canvas>
+    </div>
+    <div class="card">
+      <div class="card-h"><h2>選定契約 未平倉分布</h2>
+        <div class="legend"><i class="lg call"></i>Call OI <i class="lg put"></i>Put OI</div>
+      </div>
+      <canvas id="chartOI" height="300"></canvas>
+      <div class="card-h"><h2>到期價格機率分布（模型 vs 市場）</h2>
+        <div class="legend"><i class="lg model"></i>技術模型 <i class="lg mkt"></i>市場隱含</div>
+      </div>
+      <canvas id="chartDist" height="270"></canvas>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-h"><h2>專業分析</h2><span id="scoreBadge" class="badge"></span></div>
+    <div id="analysis" class="analysis"></div>
+  </section>
+
+  <section id="strategies" class="strategies"></section>
+
+  <section class="card">
+    <div class="card-h">
+      <h2>各履約價勝率表 <small id="tableTitle"></small></h2>
+      <div class="seg" id="viewSeg">
+        <button data-v="full">完整 T 字</button><button data-v="seller">賣方精簡</button><button data-v="call">只看 Call</button><button data-v="put">只看 Put</button>
+      </div>
+      <div class="legend">
+        <span class="chip hi">≥ 門檻</span><span class="chip edge">模型優於市場 ≥ 3%</span>
+        <span class="chip atm">ATM</span><span class="chip wall">OI 牆</span>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table id="chain">
+        <thead>
+          <tr class="grp"><th colspan="6" class="cside">買權 CALL</th><th></th><th colspan="6" class="pside">賣權 PUT</th></tr>
+          <tr>
+            <th>未平倉</th><th>結算價</th><th>Delta</th><th>Buy Call<br>勝率</th><th>Sell Call<br>勝率</th><th>Sell Call<br>期望值</th>
+            <th class="k">履約價</th>
+            <th>Sell Put<br>期望值</th><th>Sell Put<br>勝率</th><th>Buy Put<br>勝率</th><th>Delta</th><th>結算價</th><th>未平倉</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <p class="note">勝率格內：大字＝技術模型勝率；小字＝市場隱含勝率（由各履約價隱含波動率反推）。期望值單位為點（1 點 = 50 元），以模型分布計算賣方每口到期期望損益（未含手續費稅）。滑鼠移到（手機：點一下）格子可看細節。</p>
+  </section>
+
+  <section class="card method">
+    <details>
+      <summary>模型方法說明與免責聲明</summary>
+      <div id="methodText"></div>
+    </details>
+  </section>
+</main>
+
+<div id="loading" class="loading"><div class="spinner"></div><p>正在讀取期交所最新資料…（首次約 10–20 秒）</p></div>
+<div id="tooltip" class="tooltip"></div>
+
+<script src="model.js"></script>
+<script src="charts.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

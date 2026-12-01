@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="96" fill="#0f172a"/>
+  <rect x="96" y="250" width="44" height="140" rx="6" fill="#22c55e"/>
+  <line x1="118" y1="220" x2="118" y2="420" stroke="#22c55e" stroke-width="10"/>
+  <rect x="190" y="190" width="44" height="150" rx="6" fill="#ef4444"/>
+  <line x1="212" y1="160" x2="212" y2="370" stroke="#ef4444" stroke-width="10"/>
+  <rect x="284" y="210" width="44" height="90" rx="6" fill="#22c55e"/>
+  <line x1="306" y1="180" x2="306" y2="330" stroke="#22c55e" stroke-width="10"/>
+  <rect x="378" y="110" width="44" height="160" rx="6" fill="#ef4444"/>
+  <line x1="400" y1="80" x2="400" y2="300" stroke="#ef4444" stroke-width="10"/>
+  <text x="256" y="470" font-family="Arial, sans-serif" font-weight="800" font-size="72" fill="#3b82f6" text-anchor="middle">TXO</text>
+</svg>
