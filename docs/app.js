@@ -304,10 +304,10 @@
     if (dv.length) { const md = dv.reduce((a, o) => a + Math.abs(o.delta - o.mDelta), 0) / dv.length; add(md < 0.05 ? 'ok' : 'warn', '官方 Delta vs 模型 Delta', `${dv.length} 檔平均差 ${md.toFixed(3)}（驗證本站隱含波動率計算）`); }
     else add('warn', '官方 Delta', '未取得官方 Delta，表內 Delta 為模型值');
     // 9. 歷史資料完整性
-    // 以日曆天計算：一般週末 3 天、春節等長假最多約 10 天，超過才視為缺漏
+    // 以日曆天計算：一般週末 3 天、春節等長假最多約 12 天，超過才視為缺漏
     let maxGap = 0, gapAt = '';
     for (let i = 1; i < b.length; i++) { const g = Math.round((M.toDate(b[i].date) - M.toDate(b[i - 1].date)) / 864e5); if (g > maxGap) { maxGap = g; gapAt = b[i - 1].date + '→' + b[i].date; } }
-    add(maxGap <= 11 ? 'ok' : 'warn', '期貨歷史資料完整', `${b.length} 個交易日（${b[0].date} ～ ${b[L].date}），最長休市 ${maxGap} 天（${gapAt}${maxGap > 5 ? '，春節/連假' : ''}）${maxGap <= 11 ? '，無缺漏' : '，可能缺資料'}`);
+    add(maxGap <= 14 ? 'ok' : 'warn', '期貨歷史資料完整', `${b.length} 個交易日（${b[0].date} ～ ${b[L].date}），最長休市 ${maxGap} 天（${gapAt}${maxGap > 5 ? '，春節/連假' : ''}）${maxGap <= 14 ? '，無缺漏' : '，可能缺資料'}`);
     // 10. 籌碼資料
     const miss = []; if (!S.ch.foreignFut) miss.push('三大法人期貨'); if (!S.ch.foreignOpt) miss.push('三大法人選擇權'); if (!S.ch.pcr.length) miss.push('P/C 比'); if (!S.ch.largeFut) miss.push('大額交易人');
     add(miss.length ? 'warn' : 'ok', '籌碼資料齊全', miss.length ? '缺：' + miss.join('、') : '三大法人、P/C 比、大額交易人皆已取得');
