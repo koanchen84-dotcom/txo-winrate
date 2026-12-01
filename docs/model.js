@@ -32,27 +32,28 @@ const M = (() => {
   // ---------- 解析：台指期連續月 ----------
   function parseFutures(csv, futDay) {
     const byDate = new Map();
-    const add = (date, month, o, h, l, c, v, oi) => {
+    const add = (date, month, o, h, l, c, v, st, oi) => {
       if (!/^\d{6}$/.test(month) || !(c > 0)) return;
       if (!byDate.has(date)) byDate.set(date, []);
       const arr = byDate.get(date);
       if (arr.some(r => r.month === month)) return;
-      arr.push({ month, o, h, l, c, v: v || 0, oi: oi || 0 });
+      arr.push({ month, o, h, l, c, v: v || 0, st, oi: oi || 0 });
     };
     for (const line of csv.split('\n')) {
       const f = line.split(',');
       if (f.length < 12 || !/^\d{4}\/\d{2}\/\d{2}$/.test(f[0])) continue;
       const c = num(f[6]), st = num(f[10]);
-      add(ymd(f[0]), f[2].trim(), num(f[3]), num(f[4]), num(f[5]), isNaN(c) ? st : c, num(f[9]), num(f[11]));
+      add(ymd(f[0]), f[2].trim(), num(f[3]), num(f[4]), num(f[5]), isNaN(c) ? st : c, num(f[9]), st, num(f[11]));
     }
     for (const r of futDay || []) { // OpenAPI 最新日（可能比 CSV 新）
       if (r.TradingSession !== '一般') continue;
       const c = num(r.Last), st = num(r.SettlementPrice);
-      add(ymd(r.Date), String(r['ContractMonth(Week)']).trim(), num(r.Open), num(r.High), num(r.Low), isNaN(c) ? st : c, num(r.Volume), num(r.OpenInterest));
+      add(ymd(r.Date), String(r['ContractMonth(Week)']).trim(), num(r.Open), num(r.High), num(r.Low), isNaN(c) ? st : c, num(r.Volume), st, num(r.OpenInterest));
     }
+    // 價格一律使用「實際成交價」（與期交所、看盤軟體一致）；另保留換月回溯調整後的收盤價 ac，只用於報酬率/波動率統計
     const dates = [...byDate.keys()].sort();
     const bars = [];
-    let curMonth = null;
+    let curMonth = null, adj = 0;
     for (const date of dates) {
       const rows = byDate.get(date).filter(r => r.o > 0 && r.h > 0 && r.l > 0);
       if (!rows.length) continue;
@@ -60,13 +61,22 @@ const M = (() => {
       let pick = rows[0];
       // 不倒退換月：若成交量最大的契約比目前契約更早到期，維持目前契約
       if (curMonth && pick.month < curMonth) { pick = rows.find(r => r.month === curMonth) || pick; }
-      if (curMonth && pick.month !== curMonth) {
+      const rolled = curMonth && pick.month !== curMonth;
+      if (rolled) {
         const old = rows.find(r => r.month === curMonth);
-        if (old) { const diff = pick.c - old.c; for (const b of bars) { b.o += diff; b.h += diff; b.l += diff; b.c += diff; } }
+        if (old) { const diff = pick.c - old.c; for (const b of bars) b.ac += diff; }
       }
       curMonth = pick.month;
-      const totV = rows.reduce((s, r) => s + r.v, 0), totOI = byDate.get(date).reduce((s, r) => s + (r.oi || 0), 0);
-      bars.push({ date, o: pick.o, h: pick.h, l: pick.l, c: pick.c, v: totV, oi: totOI, month: pick.month, raw: pick.c });
+      // 官方漲跌 = 今日收盤 − 同一契約前一交易日結算價
+      let chg = NaN;
+      if (bars.length) {
+        const prevRows = byDate.get(bars[bars.length - 1].date) || [];
+        const prev = prevRows.find(r => r.month === pick.month);
+        if (prev && prev.st > 0) chg = pick.c - prev.st;
+      }
+      const vAll = rows.reduce((s, r) => s + r.v, 0), oiAll = byDate.get(date).reduce((s, r) => s + (r.oi || 0), 0);
+      bars.push({ date, o: pick.o, h: pick.h, l: pick.l, c: pick.c, ac: pick.c, v: pick.v, oi: pick.oi, vAll, oiAll, st: pick.st,
+        chg, chgPct: isFinite(chg) ? chg / (pick.c - chg) * 100 : NaN, month: pick.month, raw: pick.c, rolled: !!rolled });
     }
     return bars;
   }
@@ -124,7 +134,7 @@ const M = (() => {
   function stdev(a) { const m = a.reduce((s, x) => s + x, 0) / a.length; return Math.sqrt(a.reduce((s, x) => s + (x - m) ** 2, 0) / (a.length - 1)); }
 
   function indicators(bars) {
-    const C = bars.map(b => b.c), H = bars.map(b => b.h), L = bars.map(b => b.l), V = bars.map(b => b.v);
+    const C = bars.map(b => b.c), AC = bars.map(b => b.ac), H = bars.map(b => b.h), L = bars.map(b => b.l), V = bars.map(b => b.vAll), OI = bars.map(b => b.oiAll);
     const ma5 = sma(C, 5), ma10 = sma(C, 10), ma20 = sma(C, 20), ma60 = sma(C, 60), ma120 = sma(C, 120);
     const e12 = ema(C, 12), e26 = ema(C, 26), dif = e12.map((x, i) => x - e26[i]), dea = ema(dif, 9), hist = dif.map((x, i) => x - dea[i]);
     // RSI14 (Wilder)
@@ -152,13 +162,13 @@ const M = (() => {
     // ATR14、歷史波動率
     const tr = bars.map((b, i) => i === 0 ? b.h - b.l : Math.max(b.h - b.l, Math.abs(b.h - C[i - 1]), Math.abs(b.l - C[i - 1])));
     const atr = sma(tr, 14);
-    const lr = C.map((x, i) => i === 0 ? NaN : Math.log(x / C[i - 1]));
+    const lr = AC.map((x, i) => i === 0 ? NaN : Math.log(x / AC[i - 1]));  // 用換月調整價，避免換月價差被當成報酬
     const hvAt = (i, n) => i < n ? NaN : stdev(lr.slice(i - n + 1, i + 1));
     const hv20 = C.map((_, i) => hvAt(i, 20));
     const park = bars.map(b => Math.log(b.h / b.l) ** 2 / (4 * Math.log(2)));
     const parkVol = (i, n) => i < n - 1 ? NaN : Math.sqrt(park.slice(i - n + 1, i + 1).reduce((s, x) => s + x, 0) / n);
     const volMA5 = sma(V, 5), volMA20 = sma(V, 20);
-    return { C, H, L, V, ma5, ma10, ma20, ma60, ma120, dif, dea, hist, rsi, K, D, bbU, bbL, atr, lr, hv20, hvAt, parkVol, volMA5, volMA20 };
+    return { C, AC, OI, H, L, V, ma5, ma10, ma20, ma60, ma120, dif, dea, hist, rsi, K, D, bbU, bbL, atr, lr, hv20, hvAt, parkVol, volMA5, volMA20 };
   }
 
   // 波段高低點（左右各 n 根）
@@ -239,11 +249,11 @@ const M = (() => {
     parts.push({ key: 'bb', name: '布林位置', w: 0.10, s: bb });
     // 6. 價量（價格 × 成交量 × 未平倉）
     const pv = (n) => {
-      const dp_ = ind.C[i] - ind.C[i - n], doi = bars[i].oi - bars[i - n].oi;
+      const dp_ = ind.AC[i] - ind.AC[i - n], doi = ind.OI[i] - ind.OI[i - n];
       const vr = clamp(ind.volMA5[i] / ind.volMA20[i], 0.5, 1.5);
       let s;
       if (dp_ > 0) s = doi > 0 ? 1 : 0.4; else s = doi > 0 ? -1 : -0.4;
-      return s * (n === 1 ? clamp(bars[i].v / ind.volMA20[i], 0.5, 1.3) : vr) / 1.2;
+      return s * (n === 1 ? clamp(ind.V[i] / ind.volMA20[i], 0.5, 1.3) : vr) / 1.2;
     };
     const pvS = clamp(0.5 * pv(1) + 0.5 * pv(5), -1, 1);
     parts.push({ key: 'pv', name: '價量/未平倉', w: 0.15, s: pvS });
@@ -304,7 +314,7 @@ const M = (() => {
     const xs = Array.from({ length: G }, (_, j) => x0 + j * dx);
     const pN = xs.map(x => Math.exp(-0.5 * ((x - (drift - s * s / 2)) / s) ** 2));
     // 歷史 n 日報酬，以當時 HV20 標準化
-    const C = ind.C, z = [];
+    const C = ind.AC, z = [];
     for (let t = 21; t + n < C.length; t++) {
       const hv = ind.hvAt(t, 20);
       if (hv > 0) z.push(Math.log(C[t + n] / C[t]) / (hv * Math.sqrt(n)));
