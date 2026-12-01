@@ -96,14 +96,26 @@ const M = (() => {
         bid: num(r.BestBid), ask: num(r.BestAsk), delta: delta.get(c + '|' + cp + '|' + k)
       };
     }
-    const list = [...chains.keys()].filter(c => expiries.has(c)).map(c => {
+    // 官方到期日缺漏時，依契約代碼推算：W n = 當月第 n 個週三、F n = 第 n 個週五、月選 = 第 3 個週三；遇休市順延
+    const guessExpiry = c => {
+      const m = /^(\d{4})(\d{2})(?:([WF])(\d))?$/.exec(c); if (!m) return null;
+      const wd = m[3] === 'F' ? 5 : 3, nth = m[3] ? +m[4] : 3;
+      const d = new Date(+m[1], +m[2] - 1, 1);
+      while (d.getDay() !== wd) d.setDate(d.getDate() + 1);
+      d.setDate(d.getDate() + 7 * (nth - 1));
+      while (!isTradingDay(d)) d.setDate(d.getDate() + 1);
+      return fmtDate(d);
+    };
+    let guessed = 0;
+    for (const c of chains.keys()) if (!expiries.has(c)) { const g = guessExpiry(c); if (g) { expiries.set(c, g); guessed++; } }
+    const list = [...chains.keys()].filter(c => expiries.has(c) && expiries.get(c) >= dataDate).map(c => {
       const exp = expiries.get(c);
       let kind = '月選';
       if (/W\d/.test(c)) kind = '週三週選'; else if (/F\d/.test(c)) kind = '週五週選';
       const strikes = [...chains.get(c).values()].sort((a, b) => a.k - b.k);
       return { code: c, expiry: exp, kind, strikes };
     }).sort((a, b) => a.expiry.localeCompare(b.expiry) || a.code.localeCompare(b.code));
-    return { list, dataDate };
+    return { list, dataDate, guessed, officialDelta: delta.size > 0 };
   }
 
   // ---------- 技術指標 ----------

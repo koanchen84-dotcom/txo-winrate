@@ -16,4 +16,5 @@ Save-Text (Join-Path $out 'market.js') ('window.MARKET_DATA=' + $json + ';')
 $optCount = ([regex]::Matches($json, '"Contract":"TXO"')).Count
 $futCount = ([regex]::Matches($json, ',TX,')).Count
 Write-Log "TXO 筆數 $optCount、TX 日資料筆數 $futCount"
+foreach ($k in 'deltaCsv":"TXO', 'instOpt":[{', 'largeOpt":[{', 'instFut":[{', 'pcr":[') { if ($json.IndexOf($k) -lt 0) { Write-Log "警告：$($k.Split('"')[0]) 資料缺漏（網頁將以推算值替代）" } }
 if ($optCount -lt 100 -or $futCount -lt 70) { throw '資料不足，停止發佈' }

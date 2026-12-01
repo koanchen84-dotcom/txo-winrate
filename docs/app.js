@@ -44,6 +44,7 @@
       if (!S.opts.list.length) throw new Error('查無臺指選擇權資料');
       $('dataDate').textContent = '資料日期 ' + S.opts.dataDate + '　更新 ' + S.raw.generatedAt.slice(5, 16) + '　' + S.source;
       initControls();
+      if (S.opts.guessed) { $('expiryNote').textContent = '⚠ 本次未取得期交所官方到期日/Delta，到期日依契約代碼推算（週三/週五/第三個週三，遇休市順延），Delta 以模型計算。'; $('expiryNote').className = 'note warn'; }
       render();
     } catch (e) {
       console.error(e);
@@ -108,6 +109,12 @@
     const def = $('winDef').value, target = +$('target').value / 100;
     // 每檔計算
     const prem = (o, k, isCall) => (o && o.settle > 0) ? o.settle : M.black(F, k, T, sigK(k), isCall);
+    // 官方 Delta 缺漏時以 Black-76（波動率微笑）推算
+    const bDelta = (k, isCall) => { const v = sigK(k) * Math.sqrt(T); const d1 = (Math.log(F / k) + v * v / 2) / v; return isCall ? M.N(d1) : M.N(d1) - 1; };
+    for (const s of strikes) {
+      if (s.C && !isFinite(s.C.delta)) s.C.delta = bDelta(s.k, true);
+      if (s.P && !isFinite(s.P.delta)) s.P.delta = bDelta(s.k, false);
+    }
     const rows = strikes.map(s => {
       const k = s.k, cp = prem(s.C, k, true), pp = prem(s.P, k, false);
       const scW = def === 'otm' ? dist.below(k) : dist.below(k + cp);

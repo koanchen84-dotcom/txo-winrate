@@ -30,21 +30,26 @@ function Read-Text([string]$f) { return [System.IO.File]::ReadAllText($f, $scrip
 function Save-Text([string]$f, [string]$t) { [System.IO.File]::WriteAllText($f, $t, $script:Utf8) }
 
 # OpenAPI 文字（UTF-8），檔案快取 N 分鐘；失敗時退回舊快取
-function Get-CachedText([string]$Name, [string]$Url, [int]$MaxAgeMin = 20, [switch]$Force) {
+function Get-CachedText([string]$Name, [string]$Url, [int]$MaxAgeMin = 20, [switch]$Force, [string]$Expect = '^\s*\[') {
     $f = Join-Path $script:CacheDir "$Name.txt"
     if (-not $Force -and (Test-Path $f) -and ((Get-Date) - (Get-Item $f).LastWriteTime).TotalMinutes -lt $MaxAgeMin) { return Read-Text $f }
-    try {
-        $txt = $script:Utf8.GetString((Get-Bytes $Url))
-        if ($txt.Length -gt 0 -and $txt[0] -eq [char]0xFEFF) { $txt = $txt.Substring(1) }
-        if ($txt.Trim().Length -lt 2) { throw '空白回應' }
-        Save-Text $f $txt
-        Write-Log "下載 $Name ($($txt.Length) chars)"
-        return $txt
-    } catch {
-        Write-Log "下載失敗 $Name : $($_.Exception.Message)"
-        if (Test-Path $f) { return Read-Text $f }
-        return ''
+    # 期交所 OpenAPI 連續快速請求時會回傳阻擋頁（約 1.8KB 的 HTML），因此驗證內容並重試
+    for ($try = 1; $try -le 4; $try++) {
+        try {
+            Start-Sleep -Milliseconds (800 * $try)
+            $txt = $script:Utf8.GetString((Get-Bytes $Url))
+            if ($txt.Length -gt 0 -and $txt[0] -eq [char]0xFEFF) { $txt = $txt.Substring(1) }
+            if ($txt -notmatch $Expect) { throw "內容格式不符（$($txt.Length) chars）: $($txt.Substring(0, [math]::Min(80, $txt.Length)) -replace '\s+', ' ')" }
+            Save-Text $f $txt
+            Write-Log "下載 $Name ($($txt.Length) chars)"
+            return $txt
+        } catch {
+            Write-Log "下載失敗 $Name 第 $try 次 : $($_.Exception.Message)"
+            if ($try -lt 4) { Start-Sleep -Seconds (3 * $try) }
+        }
     }
+    if (Test-Path $f) { $old = Read-Text $f; if ($old -match $Expect) { return $old } }
+    return ''
 }
 
 # 台指期(TX) 每日行情 CSV（一次一個月）。歷史月份永久快取，近期月份 60 分鐘
@@ -136,7 +141,7 @@ function Build-Market([switch]$Force) {
     $opt = Filter-JsonLines $optTxt @('"Contract":"TXO"', '"TradingSession":"一般"')
     # 移除網頁用不到的欄位，縮小手機下載量（約 -40%）
     $opt = [regex]::Replace($opt, '"(Open|High|Low|HistoricalHigh|HistoricalLow|TradingHalt)":"[^"]*",', '')
-    $deltaTxt = Get-CachedText 'DailyOptionsDelta' ($api + 'DailyOptionsDelta') 20 -Force:$Force
+    $deltaTxt = Get-CachedText 'DailyOptionsDelta' ($api + 'DailyOptionsDelta') 20 -Force:$Force -Expect '(?m)^TXO,'
     $delta = (($deltaTxt -split "`r?`n") | Where-Object { $_ -like 'TXO,*' }) -join "`n"
 
     $pcr      = Ensure-Array (Get-CachedText 'PutCallRatio' ($api + 'PutCallRatio') 20 -Force:$Force)
