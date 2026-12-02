@@ -530,7 +530,8 @@
     };
     const evCell = v => `<td class="ev ${v > 0 ? 'pos' : 'neg'}">${sgnTxt(v, 1)}</td>`;
     const oiCell = (v, side, itm) => `<td class="oi ${side} ${itm}">${f0(v || 0)}<span class="b" style="width:${((v || 0) / maxOI * 85).toFixed(0)}%"></span></td>`;
-    const tb = document.querySelector('#chain tbody');
+    const tb = document.querySelector('#chain tbody'), wrap = document.querySelector('.table-wrap');
+    const keepTop = S.chainCode === R.c.code ? wrap.scrollTop : null, keepLeft = wrap.scrollLeft;   // 同契約刷新時保留捲動位置
     tb.innerHTML = rows.map(r => {
       const s = r.s, C = s.C || {}, P = s.P || {}, marks = [];
       if (R.callWall && r.k === R.callWall.k) marks.push('<span class="mk cw">C牆</span>');
@@ -550,6 +551,7 @@
       </tr>`;
     }).join('');
     if (S.chainCode !== R.c.code) { S.chainCode = R.c.code; S.scrolled = false; }   // 只在換契約時自動捲到價平，即時刷新不打斷瀏覽
+    else if (keepTop != null) { wrap.scrollTop = keepTop; wrap.scrollLeft = keepLeft; }
   }
 
   // ---------- 策略 ----------
