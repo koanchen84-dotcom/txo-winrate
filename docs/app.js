@@ -182,7 +182,7 @@
     const res = S.sw.hi.filter(x => x.p > last).sort((a, b) => a.p - b.p).slice(0, 2);
     const sup = S.sw.lo.filter(x => x.p < last).sort((a, b) => b.p - a.p).slice(0, 2);
     const basisAdj = F - bars[L].c;   // 選定契約遠期價 − 近月期貨價
-    return { c, n, T, F, live, sm, hvA, hv60A, pkA, sigA, cal, hvUse, hvCal, dist, rows, callWall, putWall, maxPain, def, target, spC, scC, spEVok: spP.evOk, scEVok: scP.evOk, ic, res, sup, basisAdj, dataDate, mkt };
+    return { c, n, T, F, live, strikes, sm, hvA, hv60A, pkA, sigA, cal, hvUse, hvCal, dist, rows, callWall, putWall, maxPain, def, target, spC, scC, spEVok: spP.evOk, scEVok: scP.evOk, ic, res, sup, basisAdj, dataDate, mkt };
   }
 
   function render() {
@@ -282,8 +282,8 @@
       const m = /^[A-Z0-9]{3}(\d+)([A-X])\d-O$/.exec(x.SymbolID || ''); if (!m) continue;
       const k = +m[1], cp = m[2] <= 'L' ? 'C' : 'P', bid = M.num(x.CBestBidPrice), ask = M.num(x.CBestAskPrice), last = M.num(x.CLastPrice);
       let px = NaN;
-      if (bid > 0 && ask >= bid) { const mid = (bid + ask) / 2; if (ask - bid <= Math.max(3, 0.25 * mid)) px = mid; }
-      if (!(px > 0) && last > 0 && !(bid > 0 && ask > 0)) px = last;
+      // 只採用雙邊報價的中價：最新成交價可能是數小時前（指數已變動），會扭曲波動率微笑
+      if (bid > 0 && ask >= bid) { const mid = (bid + ask) / 2; if (mid >= 1 && ask - bid <= Math.max(3, 0.25 * mid)) px = mid; }
       q.set(k + cp, { px, bid, ask, vol: M.num(x.CTotalVolume) || 0, t: x.CTime });
     }
     let nLive = 0, tMax = '';
@@ -293,7 +293,8 @@
         if (!s[cp]) continue;
         const lq = q.get(s.k + cp), useLive = lq && lq.px > 0;
         if (useLive) { nLive++; if ((lq.t || '') > tMax) tMax = lq.t; }
-        o[cp] = Object.assign({}, s[cp], { settle: useLive ? lq.px : s[cp].settle, live: useLive, bid: lq ? lq.bid : NaN, ask: lq ? lq.ask : NaN, vol: lq ? lq.vol : s[cp].vol, delta: NaN });
+        // 無可用即時報價時不混用昨日結算價（新舊價格混用會破壞買賣權平價），改由即時波動率微笑以模型估價
+        o[cp] = Object.assign({}, s[cp], { settle: useLive ? lq.px : NaN, live: useLive, bid: lq ? lq.bid : NaN, ask: lq ? lq.ask : NaN, vol: lq ? lq.vol : s[cp].vol, delta: NaN });
       }
       return o;
     });
@@ -465,10 +466,13 @@
     if (spot && spot.date === b[L].date) { const bs = (b[L].c - spot.c) / spot.c; add(Math.abs(bs) < 0.02 ? 'ok' : 'warn', '期現貨基差合理', `近月 ${f0(b[L].c)} − 加權 ${f0(spot.c, 2)} = ${sgnTxt(b[L].c - spot.c)}（${(bs * 100).toFixed(2)}%）`); }
     else add('warn', '期現貨基差', '加權指數日期與期貨不同，略過');
     // 5. 買賣權平價
-    const near = R.c.strikes.filter(s => s.C && s.P && s.C.settle > 0 && s.P.settle > 0).sort((a, b2) => Math.abs(a.k - R.F) - Math.abs(b2.k - R.F)).slice(0, 7);
+    const near = R.strikes.filter(s => s.C && s.P && s.C.settle > 0 && s.P.settle > 0).sort((a, b2) => Math.abs(a.k - R.F) - Math.abs(b2.k - R.F)).slice(0, 7);
     const resid = near.map(s => Math.abs(s.k + s.C.settle - s.P.settle - R.F));
     const mr = Math.max(...resid);
-    add(mr < 40 ? 'ok' : mr < 100 ? 'warn' : 'bad', '買賣權平價（結算價一致性）', `價平附近 ${near.length} 檔 K+C−P 與遠期價最大偏差 ${f0(mr, 1)} 點`);
+    if (R.live) {   // 即時中價本身含買賣價差雜訊：容許範圍＝Call、Put 半價差合計 + 15 點
+      const tol = Math.max(40, ...near.map(s => ((s.C.ask - s.C.bid) + (s.P.ask - s.P.bid)) / 2 + 15).filter(isFinite));
+      add(mr <= tol ? 'ok' : mr <= tol * 2 ? 'warn' : 'bad', '買賣權平價（即時中價）', `價平附近 ${near.length} 檔 K+C−P 與遠期價最大偏差 ${f0(mr, 1)} 點（買賣價差容許 ${f0(tol)} 點）`);
+    } else add(mr < 40 ? 'ok' : mr < 100 ? 'warn' : 'bad', '買賣權平價（結算價一致性）', `價平附近 ${near.length} 檔 K+C−P 與遠期價最大偏差 ${f0(mr, 1)} 點`);
     // 5b. 市場隱含分布能否重現期交所結算價（驗證「市場隱含勝率」的計算）
     const repr = near.filter(s => s.C.settle >= 5 && s.P.settle >= 5).map(s => {
       const c = R.mkt.p.reduce((a, v, j) => a + v * Math.max(R.mkt.S[j] - s.k, 0), 0), p = R.mkt.p.reduce((a, v, j) => a + v * Math.max(s.k - R.mkt.S[j], 0), 0);
@@ -477,17 +481,22 @@
     });
     if (repr.length) {
       const mx = Math.max(...repr.map(x => x.e)), mr = Math.max(...repr.map(x => x.rel));
-      add(mr < 0.04 ? 'ok' : mr < 0.08 ? 'warn' : 'bad', '市場隱含分布重現權利金', `用市場隱含分布重算價平附近 ${repr.length} 檔 Call/Put，與期交所結算價最大誤差 ${f0(mx, 1)} 點（${(mr * 100).toFixed(1)}%）`);
+      const okTol = R.live ? 0.06 : 0.04;   // 即時中價含買賣價差雜訊，容許稍寬
+      add(mr < okTol ? 'ok' : mr < okTol * 2 ? 'warn' : 'bad', '市場隱含分布重現權利金', `用市場隱含分布重算價平附近 ${repr.length} 檔 Call/Put，與${R.live ? '即時中價' : '期交所結算價'}最大誤差 ${f0(mx, 1)} 點（${(mr * 100).toFixed(1)}%）`);
     }
     // 6. 結算價單調性
-    let viol = 0; const ks = R.c.strikes.filter(s => s.C && s.P);
+    if (R.live) add('ok', '收盤資料專屬檢核', '即時模式下略過「權利金單調性」（即時中價可在買賣價差內波動）與「官方 Delta 比對」（官方 Delta 為昨日收盤值）');
+    else {
+    let viol = 0; const ks = R.strikes.filter(s => s.C && s.P);
     for (let i = 1; i < ks.length; i++) { if (ks[i].C.settle > ks[i - 1].C.settle + 0.01) viol++; if (ks[i].P.settle < ks[i - 1].P.settle - 0.01) viol++; }
     add(viol === 0 ? 'ok' : 'warn', '權利金隨履約價單調', viol === 0 ? `${ks.length} 檔履約價 Call 遞減、Put 遞增，無異常` : `發現 ${viol} 處不單調（多為冷門履約價）`);
+    }
     // 7. 到期日
     add(S.opts.guessed ? 'warn' : 'ok', '契約到期日', S.opts.guessed ? `${S.opts.guessed} 個契約到期日為推算值` : `${S.opts.list.length} 個契約皆採期交所官方到期日`);
     // 8. Delta 比對
-    const dv = R.c.strikes.flatMap(s => [s.C, s.P]).filter(o => o && !o.dEst && isFinite(o.delta) && Math.abs(o.delta) > 0.1 && Math.abs(o.delta) < 0.9);
-    if (dv.length) { const md = dv.reduce((a, o) => a + Math.abs(o.delta - o.mDelta), 0) / dv.length; add(md < 0.05 ? 'ok' : 'warn', '官方 Delta vs 模型 Delta', `${dv.length} 檔平均差 ${md.toFixed(3)}（驗證本站隱含波動率計算）`); }
+    const dv = R.live ? [] : R.strikes.flatMap(s => [s.C, s.P]).filter(o => o && !o.dEst && isFinite(o.delta) && Math.abs(o.delta) > 0.1 && Math.abs(o.delta) < 0.9);
+    if (R.live) { /* 已於上方說明略過 */ }
+    else if (dv.length) { const md = dv.reduce((a, o) => a + Math.abs(o.delta - o.mDelta), 0) / dv.length; add(md < 0.05 ? 'ok' : 'warn', '官方 Delta vs 模型 Delta', `${dv.length} 檔平均差 ${md.toFixed(3)}（驗證本站隱含波動率計算）`); }
     else add('warn', '官方 Delta', '未取得官方 Delta，表內 Delta 為模型值');
     // 9. 歷史資料完整性
     // 以日曆天計算：一般週末 3 天、春節等長假最多約 12 天，超過才視為缺漏
