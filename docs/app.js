@@ -35,13 +35,14 @@
     document.querySelectorAll('.card.err').forEach(e => e.remove());
     try {
       S.raw = await fetchMarket(refresh);
-      S.bars = M.parseFutures(S.raw.futCsv, S.raw.futDay);
-      if (S.bars.length < 70) throw new Error('台指期歷史資料不足（' + S.bars.length + ' 天）');
-      S.ind = M.indicators(S.bars);
-      Object.keys(S).filter(k => /^(bt|cal)\d+$/.test(k)).forEach(k => delete S[k]);   // 資料更新後清除回測快取
       S.holCount = (S.raw.holidays || []).length;
       M.addHolidays(S.raw.holidays);   // 證交所官方休市日（須在計算到期日/交易日前載入）
       S.opts = M.parseOptions(S.raw.opt, S.raw.deltaCsv);
+      // 所有資料對齊到「選擇權最新完整交易日」：盤中下載的期貨月檔可能含當日未收盤的半日資料，必須排除
+      S.bars = M.parseFutures(S.raw.futCsv, S.raw.futDay).filter(b => !S.opts.dataDate || b.date <= S.opts.dataDate);
+      if (S.bars.length < 70) throw new Error('台指期歷史資料不足（' + S.bars.length + ' 天）');
+      S.ind = M.indicators(S.bars);
+      Object.keys(S).filter(k => /^(bt|cal)\d+$/.test(k)).forEach(k => delete S[k]);   // 資料更新後清除回測快取
       S.ch = M.chips(S.raw);
       S.ts = M.techScore(S.bars, S.ind, S.ch);
       S.sw = M.swings(S.bars, 3, 120);
@@ -356,7 +357,7 @@
     $('dataDate').textContent = S.pillText + (behind > 0 ? '・⚠ 資料延遲' : '');
     $('dataDate').classList.toggle('stale', behind > 0);
     // 3. 官方漲跌核對
-    const fr = (raw.futDay || []).find(r => r.TradingSession === '一般' && String(r['ContractMonth(Week)']).trim() === b[L].month);
+    const fr = (raw.futDay || []).find(r => r.TradingSession === '一般' && M.ymd(r.Date) === b[L].date && String(r['ContractMonth(Week)']).trim() === b[L].month);
     if (fr) {
       const offC = M.num(fr.Last), offChg = M.num(fr.Change);
       const ok = offC === b[L].c && Math.abs(offChg - b[L].chg) < 0.5;
