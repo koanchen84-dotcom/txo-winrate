@@ -256,7 +256,7 @@
         ${!lv && (ns = nightSession()) ? `<div class="kv ns">夜盤 ${ns.date.slice(5).replace('-', '/')} 05:00<b class="${cls(ns.chg)}">${f0(ns.c)}（${sgnTxt(ns.chg)}、${sgnTxt(ns.pct, 2)}%）</b></div>` : ''}
       </div>
       <div>${Charts.sparkline(closes, q.c >= closes[0])}<div class="muted" style="text-align:right">近月期 40 日</div></div>
-      <div class="qnote">${lv ? (lv.spot ? '' : '夜盤沒有加權指數現貨，主數字為最近收盤；台指期為夜盤即時。') + '即時報價來自期交所行情資訊網（本機版個人使用）。勝率是否即時以上方狀態列為準；技術面與籌碼為收盤資料。' : '收盤資料（證交所、期交所每日官方收盤），選擇權資料由期交所於隔日清晨公布（約 06:36），網站約 08:30 更新；非盤中即時。電腦本機版（start.bat）才有盤中即時報價。'}</div>`;
+      <div class="qnote">${lv ? (lv.spot ? '' : '夜盤沒有加權指數現貨，主數字為最近收盤；台指期為夜盤即時。') + '即時報價來自期交所行情資訊網（本機版個人使用）。勝率是否即時以上方狀態列為準；技術面與籌碼為收盤資料。' : '收盤資料（證交所、期交所每日官方收盤），選擇權資料由期交所於隔日清晨公布（約 06:36），網站約 07:00～09:30 更新；非盤中即時。電腦本機版（start.bat）才有盤中即時報價。'}</div>`;
   }
 
   // ---------- 本機版盤中即時報價（期交所 MIS，經本機 server.ps1；雲端版無此 API 時自動停用） ----------
@@ -466,8 +466,8 @@
   function expectedDataDate() {
     const tw = new Date(Date.now() + (new Date().getTimezoneOffset() + 480) * 60000);
     const d = new Date(tw.getFullYear(), tw.getMonth(), tw.getDate()), mins = tw.getHours() * 60 + tw.getMinutes();
-    // 期交所 OpenAPI 實測於隔日清晨約 06:36 更新，網站 08:30 抓取；09:00 後才要求有前一日的資料
-    if (mins < 540) d.setDate(d.getDate() - 1);
+    // 期交所 OpenAPI 實測於隔日清晨約 06:36 更新，網站 07:07～09:12 抓取；10:00 後才要求有前一日的資料
+    if (mins < 600) d.setDate(d.getDate() - 1);
     do { d.setDate(d.getDate() - 1); } while (!M.isTradingDay(d));
     return M.fmtDate(d);
   }

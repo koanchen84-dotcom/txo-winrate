@@ -2,32 +2,20 @@ name: 更新資料並部署網站
 
 on:
   schedule:
-    # 台灣時間（UTC+8）。期交所/證交所約 14:30～16:30 陸續公布當日收盤資料：
-    # 週一～五 14:00～18:40 每 20 分鐘、21:10 再補一次，週二～六 08:30 補抓前一交易日最終資料。
-    # 註：GitHub 的 cron 可能延遲或被略過，因此另有下方 chain 工作自我排程作為主要機制，cron 只是備援。
-    - cron: '0,20,40 6-10 * * 1-5'
-    - cron: '10 13 * * 1-5'
-    - cron: '30 0 * * 2-6'
+    # 期交所 OpenAPI 約於台灣時間隔日 06:36 更新。週二～六 07:07、07:37、09:12 各抓一次（GitHub cron 可能延遲或略過，故排三次）
+    - cron: '7,37 23 * * 1-5'
+    - cron: '12 1 * * 2-6'
   push:
     branches: [main]
   workflow_dispatch:
-    inputs:
-      mode:
-        description: 'build＝抓資料並部署；wait＝只等待到下一個更新時間'
-        default: build
-      delay:
-        description: '（測試用）指定等待秒數，留空則自動計算下一個更新時間'
-        default: ''
 
 permissions:
   contents: write
   pages: write
   id-token: write
-  actions: write
 
 jobs:
   build:
-    if: github.event_name != 'workflow_dispatch' || inputs.mode != 'wait'
     runs-on: ubuntu-latest
     concurrency: { group: pages-build, cancel-in-progress: false }
     steps:
@@ -64,36 +52,3 @@ jobs:
       - id: deployment
         uses: actions/deploy-pages@v4
 
-  # 自我排程：等到下一個更新時間再觸發本工作流程（GITHUB_TOKEN 觸發 workflow_dispatch 為 GitHub 允許的方式）。
-  # 同時間只保留一個等待中的 chain（新的會取消舊的）；單次最多等 5 小時 50 分（GitHub 工作上限 6 小時），超過則接力等待。
-  chain:
-    needs: deploy
-    if: always()
-    runs-on: ubuntu-latest
-    timeout-minutes: 360
-    concurrency: { group: chain, cancel-in-progress: true }
-    steps:
-      - name: 計算下一個更新時間
-        id: next
-        env:
-          DELAY: ${{ inputs.delay }}
-        run: |
-          now=$(date +%s); best=0
-          for d in 0 1 2 3; do
-            day=$(TZ=Asia/Taipei date -d "@$((now + d*86400))" +%F); dow=$(TZ=Asia/Taipei date -d "$day 12:00" +%u)
-            slots=""
-            if [ "$dow" -le 5 ]; then for h in 14 15 16 17 18; do for m in 00 20 40; do slots="$slots $h:$m"; done; done; slots="$slots 21:10"; fi
-            if [ "$dow" -ge 2 ] && [ "$dow" -le 6 ]; then slots="$slots 08:30"; fi
-            for t in $slots; do ts=$(TZ=Asia/Taipei date -d "$day $t" +%s); if [ "$ts" -gt $((now + 60)) ] && { [ "$best" -eq 0 ] || [ "$ts" -lt "$best" ]; }; then best=$ts; fi; done
-          done
-          wait=$((best - now)); mode=build
-          if [ "$wait" -gt 21000 ]; then wait=21000; mode=wait; fi
-          if [ -n "$DELAY" ]; then wait=$DELAY; mode=build; fi
-          echo "下一次：$(TZ=Asia/Taipei date -d "@$best" '+%F %H:%M')（台灣時間），等待 ${wait} 秒，模式 ${mode}"
-          echo "wait=$wait" >> "$GITHUB_OUTPUT"; echo "mode=$mode" >> "$GITHUB_OUTPUT"
-      - name: 等待
-        run: sleep ${{ steps.next.outputs.wait }}
-      - name: 觸發下一次
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh workflow run deploy.yml --repo "$GITHUB_REPOSITORY" --ref main -f mode=${{ steps.next.outputs.mode }} -f delay=
