@@ -225,7 +225,7 @@ const Charts = (() => {
 
   // 到期損益圖：legs [{type:'C'|'P', k, prem, qty(-1 賣 / +1 買)}]，疊上模型機率密度
   function payoff(legs, dist, opts = {}) {
-    const W = 320, H = 150, pl = 6, pr = 6, pt = 12, pb = 22;
+    const W = 320, H = 166, pl = 6, pr = 6, pt = 28, pb = 22;
     const lo = dist.quant(0.01), hi = dist.quant(0.99);
     const pnl = S => legs.reduce((a, l) => a + l.qty * ((l.type === 'C' ? Math.max(S - l.k, 0) : Math.max(l.k - S, 0)) - l.prem), 0);
     const N = 160, xs = Array.from({ length: N + 1 }, (_, i) => lo + (hi - lo) * i / N), ys = xs.map(pnl);
@@ -244,8 +244,8 @@ const Charts = (() => {
     s += seg(v => v >= 0, COL.up) + seg(v => v < 0, COL.down);
     // 損益兩平與履約價
     (opts.be || []).forEach(b => { if (b > lo && b < hi) s += `<line x1="${X(b)}" x2="${X(b)}" y1="${pt}" y2="${H - pb}" stroke="${COL.gold}" stroke-dasharray="3 3"/><text x="${X(b)}" y="${H - 8}" text-anchor="middle" font-size="10" fill="${COL.gold}">${fmt(b)}</text>`; });
-    s += `<line x1="${X(dist.F)}" x2="${X(dist.F)}" y1="${pt}" y2="${H - pb}" stroke="#fff" stroke-opacity=".5"/><text x="${X(dist.F)}" y="${pt - 2}" text-anchor="middle" font-size="10" fill="#c3cad5">遠期 ${fmt(dist.F)}</text>`;
-    s += `<text x="${W - pr}" y="${Y(yMax) + 10}" text-anchor="end" font-size="10" fill="${COL.up}">最大獲利 ${fmt(yMax, 1)}</text>`;
+    s += `<line x1="${X(dist.F)}" x2="${X(dist.F)}" y1="${pt}" y2="${H - pb}" stroke="#fff" stroke-opacity=".5"/><text x="${X(dist.F)}" y="11" text-anchor="middle" font-size="10" fill="#c3cad5">遠期 ${fmt(dist.F)}</text>`;
+    s += `<text x="${W - pr}" y="22" text-anchor="end" font-size="10" fill="${COL.up}">圖內最大獲利 ${fmt(yMax, 1)}</text>`;
     return svgEl(`0 0 ${W} ${H}`, s, 'class="payoff" width="100%"');
   }
 

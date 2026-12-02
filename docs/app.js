@@ -1025,6 +1025,23 @@
   setView(saved.v || (innerWidth < 760 ? 'seller' : 'full'));
   const urlTab = new URLSearchParams(location.search).get('tab'); if (urlTab) saved.t = urlTab;   // 網址指定的分頁優先
   if (saved.t && document.querySelector(`.pane[data-pane="${saved.t}"]`)) { S.tab = saved.t; document.querySelectorAll('[data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === S.tab)); document.querySelectorAll('.pane').forEach(p => p.classList.toggle('on', p.dataset.pane === S.tab)); }
-  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => { });
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => { });
+  // 版本檢查：開頁與切回頁面時比對線上 index.html；剛開頁自動換新版，使用中則顯示提示，避免打斷輸入
+  const myVer = ((document.querySelector('script[src*="app.js"]') || {}).src || '').split('?v=')[1] || '';
+  async function checkVersion(auto) {
+    if (!location.protocol.startsWith('http') || !myVer || $('newVer')) return;
+    try {
+      const h = await (await fetch('index.html?chk=' + Date.now(), { cache: 'no-store' })).text(), v = (h.match(\/app\.js\?v=(\d+)\/) || [])[1];
+      if (!v || +v <= +myVer) return;
+      const go = () => { const q = new URLSearchParams(location.search); q.set('v', v); location.replace(location.pathname + '?' + q); };
+      let tried = null; try { tried = sessionStorage.getItem('txoVer'); sessionStorage.setItem('txoVer', v); } catch (_) { }
+      if (auto && tried !== v) return go();   \/\/ 同一版本只自動換一次，避免重複載入
+      document.body.insertAdjacentHTML('beforeend', '<button id="newVer" class="newver">有新版本，點這裡更新<\/button>');
+      $('newVer').addEventListener('click', go);
+    } catch (_) { }
+  }
+  checkVersion(true);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkVersion(false); });
   load(false);
 })();
+
