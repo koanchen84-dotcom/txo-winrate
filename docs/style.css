@@ -238,7 +238,7 @@ canvas{width:100%;display:block}
   .brand{flex-shrink:0} h1{white-space:nowrap;font-size:15px}
   .status{min-width:0;flex:1;justify-content:flex-end;margin-left:8px}
   .pill{max-width:none;min-width:0}
-  .quote > div:last-child{grid-row:1;grid-column:2;align-self:center}
+  .quote > div:nth-child(3){grid-row:1;grid-column:2;align-self:center}
   .quote{grid-template-columns:1fr auto;gap:8px 12px;padding:10px 12px}
   .qp{font-size:30px}
   .qstats{grid-column:1/-1;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px 12px;font-size:11.5px}
@@ -336,3 +336,5 @@ table.cmp .btn.sm{margin-top:5px}
 
 /* 底部導覽：彩色圖示、文字一致 */
 @media (max-width:760px){ .bottomnav button{font-size:11px;font-weight:600;line-height:1.3;padding:5px 0 3px;min-width:0} .bottomnav button i{width:24px;height:24px;display:block;filter:saturate(.75);opacity:.72} .bottomnav button i svg{width:24px;height:24px;display:block} .bottomnav button.on i{filter:none;opacity:1;transform:scale(1.1)} }
+/* 手機報價區：兩欄避免文字重疊，說明文字獨立一行 */
+@media (max-width:760px){ .quote .qstats{grid-template-columns:repeat(2,minmax(0,1fr));font-size:11.5px} .quote .qnote{grid-column:1/-1;grid-row:auto;margin-top:0;font-size:11px;line-height:1.45} .quote .qname{font-size:12px} .quote .qtag{margin-left:0} }
