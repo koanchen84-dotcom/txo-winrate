@@ -253,7 +253,7 @@
         ${!lv && (ns = nightSession()) ? `<div class="kv ns">夜盤 ${ns.date.slice(5).replace('-', '/')} 05:00<b class="${cls(ns.chg)}">${f0(ns.c)}（${sgnTxt(ns.chg)}、${sgnTxt(ns.pct, 2)}%）</b></div>` : ''}
       </div>
       <div>${Charts.sparkline(closes, q.c >= closes[0])}<div class="muted" style="text-align:right">近月期 40 日</div></div>
-      <div class="qnote">${lv ? '盤中即時報價來自期交所行情資訊網（本機版個人使用）。勝率與權利金仍以前一交易日收盤的選擇權結算價計算，收盤後更新。' : '收盤資料（證交所、期交所每日官方收盤），每個交易日 15:10 起自動更新，非盤中即時。'}</div>`;
+      <div class="qnote">${lv ? '盤中即時報價來自期交所行情資訊網（本機版個人使用）。勝率與權利金仍以前一交易日收盤的選擇權結算價計算，收盤後更新。' : '收盤資料（證交所、期交所每日官方收盤），收盤後（約 14:30～18:40）自動更新，夜盤結果於隔日清晨公布；非盤中即時。電腦本機版（start.bat）才有盤中即時報價。'}</div>`;
   }
 
   // ---------- 本機版盤中即時報價（期交所 MIS，經本機 server.ps1；雲端版無此 API 時自動停用） ----------
@@ -343,10 +343,15 @@
   // 期交所公布的最新「盤後（夜盤）」結果：晚於最近一般時段的近月台指期
   function nightSession() {
     const b = S.bars, q = b[b.length - 1];
-    const rows = (S.raw.futDay || []).filter(r => r.TradingSession === '盤後' && String(r['ContractMonth(Week)']).trim() === q.month && M.ymd(r.Date) > q.date && M.num(r.Last) > 0);
-    if (!rows.length) return null;
-    const r = rows.sort((a, c) => String(c.Date).localeCompare(String(a.Date)))[0];
-    return { date: M.ymd(r.Date), c: M.num(r.Last), chg: M.num(r.Change), pct: M.num(String(r['%']).replace('%', '')), h: M.num(r.High), l: M.num(r.Low) };
+    // 來源一：OpenAPI 期貨日報（晚間公布）；來源二：期交所下載頁的盤後列（夜盤 05:00 結束後即有，較早）
+    const cand = (S.raw.futDay || []).filter(r => r.TradingSession === '盤後' && String(r['ContractMonth(Week)']).trim() === q.month)
+      .map(r => ({ date: M.ymd(r.Date), c: M.num(r.Last), chg: M.num(r.Change), pct: M.num(String(r['%']).replace('%', '')) }));
+    for (const line of String(S.raw.futNight || '').split('\n')) {
+      const f = line.split(',');
+      if (f.length > 8 && f[2].trim() === q.month) cand.push({ date: M.ymd(f[0]), c: M.num(f[6]), chg: M.num(f[7]), pct: M.num(String(f[8]).replace('%', '')) });
+    }
+    const ok = cand.filter(x => x.date > q.date && x.c > 0).sort((a, b) => b.date.localeCompare(a.date));
+    return ok[0] || null;
   }
 
   // 加權指數參考值：證交所收盤（與期貨同日時）；否則以近月期貨扣除選定契約基差近似

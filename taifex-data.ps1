@@ -112,6 +112,11 @@ function Get-FutMonth([datetime]$MonthStart, [switch]$Force) {
         $txt = $script:Big5.GetString((Get-Bytes 'https://www.taifex.com.tw/cht/3/futDataDown' $body))
         if ($txt -notmatch '交易日期') { throw '回傳非 CSV' }
         $lines = @($txt -split "`r?`n" | Where-Object { $_ -match ',一般,' -and $_ -notmatch '/\d{6}' })
+        # 盤中（14:30 前）下載會含當日未收盤的半日資料，不寫入快取
+        if ($now.Hour * 60 + $now.Minute -lt 870) { $todayTag = $now.ToString('yyyy/MM/dd'); $lines = @($lines | Where-Object { -not $_.StartsWith($todayTag) }) }
+        # 盤後（夜盤）另存：期交所下載頁在夜盤結束（05:00）後即有資料，比 OpenAPI 早
+        $night = @($txt -split "`r?`n" | Where-Object { $_ -match ',盤後,' -and $_ -notmatch '/\d{6}' })
+        if ($night.Count) { Save-Text (Join-Path $script:CacheDir "night_TX_$tag.csv") ($night -join "`n") }
         # 保留舊檔中（由 OpenAPI 補進、下載檔尚未包含）的日期
         if (Test-Path $f) {
             $have = @{}; foreach ($l in $lines) { $have[($l -split ',')[0] + '|' + ($l -split ',')[2].Trim()] = 1 }
@@ -197,6 +202,8 @@ function Build-Market([switch]$Force) {
     Merge-FutDay $futDay
     $futParts[$futParts.Count - 1] = Get-FutMonth $m0       # 重新讀取（含剛補進的資料）
     $futCsv = ($futParts | Where-Object { $_ }) -join "`n"
+    $nf = Join-Path $script:CacheDir ("night_TX_" + $m0.ToString('yyyyMM') + ".csv")
+    $futNight = if (Test-Path $nf) { Read-Text $nf } else { '' }
 
     $kOpt = 'Date','Contract','ContractMonth(Week)','StrikePrice','CallPut','Open','High','Low','Close','Volume','SettlementPrice','OpenInterest','BestBid','BestAsk','HistoricalHigh','HistoricalLow','TradingHalt','TradingSession'
     $optTxt = Get-CachedText 'DailyMarketReportOpt' ($api + 'DailyMarketReportOpt') 20 -Force:$Force
@@ -238,7 +245,7 @@ function Build-Market([switch]$Force) {
         '"futCsv":' + (To-JsonString $futCsv) + ',' +
         '"deltaCsv":' + (To-JsonString $delta) + ',' +
         '"opt":' + $opt + ',"futDay":' + $futDay + ',"pcr":' + $pcr + ',"instFut":' + $instFut + ',"instOpt":' + $instOpt +
-        ',"largeFut":' + $largeFut + ',"largeOpt":' + $largeOpt + ',"twseIndex":' + $twse + ',"taiexDay":' + $taiexDay + ',"holidays":' + $holidays + '}'
+        ',"largeFut":' + $largeFut + ',"largeOpt":' + $largeOpt + ',"twseIndex":' + $twse + ',"taiexDay":' + $taiexDay + ',"futNight":' + (To-JsonString $futNight) + ',"holidays":' + $holidays + '}'
     $script:MarketCache = $json
     $script:MarketCacheTime = Get-Date
     Write-Log "市場資料完成 ($([math]::Round($json.Length/1024)) KB)"
