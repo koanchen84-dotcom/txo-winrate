@@ -28,43 +28,29 @@ function Get-Bytes([string]$Url, [string]$PostBody = $null) {
 }
 
 # 期交所行情資訊網（MIS）盤中即時報價：臺指現貨＋各月台指期。僅供本機 server.ps1 個人使用（公開網站轉載即時行情需交易所授權）
-$script:LiveCache = $null; $script:LiveTime = [datetime]::MinValue
-function Get-LiveQuotes {
-    if ($script:LiveCache -and ((Get-Date) - $script:LiveTime).TotalSeconds -lt 5) { return $script:LiveCache }
-    $body = '{"MarketType":"0","SymbolType":"F","KindID":"1","CID":"TXF","ExpireMonth":"","RowSize":"","PageNo":"","SortColumn":"","AscDesc":"A"}'
+# 日盤 MarketType=0；夜盤 MarketType=1（兩者是不同行情，查錯會拿到已收盤的舊報價）
+$script:LiveCache = @{}
+function Get-Mis([string]$Key, [string]$Session, [string]$Type, [string]$Cid, [string]$Month, [int]$MaxAgeSec) {
+    $c = $script:LiveCache[$Key]
+    if ($c -and ((Get-Date) - $c.t).TotalSeconds -lt $MaxAgeSec) { return $c.txt }
+    $mt = if ($Session -eq 'night') { '1' } else { '0' }
+    $body = '{"MarketType":"' + $mt + '","SymbolType":"' + $Type + '","KindID":"1","CID":"' + $Cid + '","ExpireMonth":"' + $Month + '","RowSize":"全部","PageNo":"","SortColumn":"","AscDesc":"A"}'
     $wc = New-Object System.Net.WebClient
     try {
         $wc.Headers.Add('User-Agent', 'Mozilla/5.0 TXO-Analyzer'); $wc.Headers.Add('Content-Type', 'application/json')
         $txt = $script:Utf8.GetString($wc.UploadData('https://mis.taifex.com.tw/futures/api/getQuoteList', 'POST', $script:Utf8.GetBytes($body)))
         if ($txt -notmatch '"QuoteList"') { throw '回應格式不符' }
-        $script:LiveCache = $txt; $script:LiveTime = Get-Date
+        $script:LiveCache[$Key] = @{ t = Get-Date; txt = $txt }
         return $txt
     } catch {
-        Write-Log "盤中報價失敗: $($_.Exception.Message)"
-        if ($script:LiveCache) { return $script:LiveCache }
-        return '{"error":"live unavailable"}'
+        Write-Log "盤中報價失敗 $Key : $($_.Exception.Message)"
+        return '{"error":"live unavailable"}'   # 失敗時不回傳舊報價
     } finally { $wc.Dispose() }
 }
-
-# 期交所 MIS 盤中 TXO 報價（指定契約全部履約價），本機個人使用，每契約快取 10 秒
-$script:LiveOpt = @{}
-function Get-LiveOptions([string]$Code) {
+function Get-LiveQuotes([string]$Session) { return Get-Mis "fut-$Session" $Session 'F' 'TXF' '' 5 }
+function Get-LiveOptions([string]$Code, [string]$Session) {
     if ($Code -notmatch '^\d{6}([WF]\d)?$') { return '{"error":"bad contract"}' }
-    $c = $script:LiveOpt[$Code]
-    if ($c -and ((Get-Date) - $c.t).TotalSeconds -lt 10) { return $c.txt }
-    $body = '{"MarketType":"0","SymbolType":"O","KindID":"1","CID":"TXO","ExpireMonth":"' + $Code + '","RowSize":"全部","PageNo":"","SortColumn":"","AscDesc":"A"}'
-    $wc = New-Object System.Net.WebClient
-    try {
-        $wc.Headers.Add('User-Agent', 'Mozilla/5.0 TXO-Analyzer'); $wc.Headers.Add('Content-Type', 'application/json')
-        $txt = $script:Utf8.GetString($wc.UploadData('https://mis.taifex.com.tw/futures/api/getQuoteList', 'POST', $script:Utf8.GetBytes($body)))
-        if ($txt -notmatch '"QuoteList"') { throw '回應格式不符' }
-        $script:LiveOpt[$Code] = @{ t = Get-Date; txt = $txt }
-        return $txt
-    } catch {
-        Write-Log "盤中選擇權報價失敗 $Code : $($_.Exception.Message)"
-        if ($c) { return $c.txt }
-        return '{"error":"live unavailable"}'
-    } finally { $wc.Dispose() }
+    return Get-Mis "opt-$Session-$Code" $Session 'O' 'TXO' $Code 10
 }
 
 function Read-Text([string]$f) { return [System.IO.File]::ReadAllText($f, $script:Utf8) }
