@@ -307,3 +307,4 @@ canvas{width:100%;display:block}
 .livebar b{color:var(--text)}
 td.lv::after{content:"";position:absolute;top:4px;right:3px;width:5px;height:5px;border-radius:50%;background:var(--down)}
 .kv.ns{grid-column:span 2} .kv.ns b{font-weight:700}
+.subh{margin:14px 0 8px;font-size:13px;color:var(--accent)}

@@ -361,6 +361,63 @@ const M = (() => {
     return { F, n, s, drift, S, p, below, above, between, eCall, ePut, quant, samples: z.length, median: quant(0.5) };
   }
 
+  // ---------- 保證金（依期交所「指數選擇權保證金計收方式」） ----------
+  // 期交所 OpenAPI 公告之臺指選擇權風險保證金 A/B/C 值
+  function parseMargin(arr) {
+    const out = { date: '' };
+    for (const r of arr || []) {
+      const m = /\((A|B|C)\)/.exec(r.Contract || ''); if (!m) continue;
+      out[m[1]] = { init: num(r.InitialMargin), maint: num(r.MaintenanceMargin), clear: num(r.ClearingMargin) };
+      out.date = ymd(r.Date);
+    }
+    return out.A && out.B ? Object.assign({ C: { init: 0, maint: 0, clear: 0 } }, out) : null;
+  }
+  const MULT = 50;   // 臺指選擇權每點 50 元
+  // 單一賣出部位：權利金市值 ＋ MAX(A值 − 價外值, B值)；價外值以標的指數價格計算
+  function shortMargin(type, k, prem, idx, mp, w = 'init') {
+    const otm = type === 'C' ? Math.max((k - idx) * MULT, 0) : Math.max((idx - k) * MULT, 0);
+    return prem * MULT + Math.max(mp.A[w] - otm, mp.B[w]);
+  }
+  // 部位保證金（同一到期契約）：先配對成價差（官方：Call 空頭價差／Put 多頭價差＝履約價差×50；多頭 Call／空頭 Put 價差＝0），
+  // 剩餘賣出 Call＋賣出 Put 配成勒式/跨式（MAX(兩邊保證金)＋保證金較低方權利金市值＋C值），其餘以單一部位計
+  function positionMargin(legs, idx, mp, w = 'init') {
+    const unit = (type, sign) => legs.filter(l => l.type === type && Math.sign(l.qty) === sign).flatMap(l => Array(Math.abs(l.qty)).fill(l));
+    const parts = [];
+    const pairSpreads = (type) => {
+      const shorts = unit(type, -1).sort((a, b) => type === 'C' ? a.k - b.k : b.k - a.k), longs = unit(type, 1).slice(), left = [];
+      for (const s of shorts) {
+        // 先找「不需保證金」的價差（Call：買進履約價 ≤ 賣出；Put：買進履約價 ≥ 賣出），再找保證金最低的價差
+        let best = -1, bestAmt = Infinity;
+        longs.forEach((l, i) => {
+          const amt = type === 'C' ? (l.k <= s.k ? 0 : (l.k - s.k) * MULT) : (l.k >= s.k ? 0 : (s.k - l.k) * MULT);
+          if (amt < bestAmt) { bestAmt = amt; best = i; }
+        });
+        const single = shortMargin(type, s.k, s.prem, idx, mp, w);
+        if (best >= 0 && bestAmt < single) {
+          const l = longs.splice(best, 1)[0];
+          parts.push({ kind: bestAmt === 0 ? '借方價差' : '貸方價差', desc: `賣 ${s.k}${type}／買 ${l.k}${type}`, amt: bestAmt });
+        } else left.push(s);
+      }
+      return left;
+    };
+    const sc = pairSpreads('C').map(s => ({ s, m: shortMargin('C', s.k, s.prem, idx, mp, w) })).sort((a, b) => b.m - a.m);
+    const sp = pairSpreads('P').map(s => ({ s, m: shortMargin('P', s.k, s.prem, idx, mp, w) })).sort((a, b) => b.m - a.m);
+    while (sc.length && sp.length) {   // 勒式／跨式
+      const c = sc.shift(), p = sp.shift(), low = c.m <= p.m ? c : p;
+      parts.push({ kind: c.s.k === p.s.k ? '賣出跨式' : '賣出勒式', desc: `賣 ${p.s.k}P／賣 ${c.s.k}C`, amt: Math.max(c.m, p.m) + low.s.prem * MULT + mp.C[w] });
+    }
+    for (const x of [...sc, ...sp]) parts.push({ kind: '單一賣出', desc: `賣 ${x.s.k}${x.s.type}`, amt: x.m });
+    return { total: parts.reduce((a, p) => a + p.amt, 0), parts };
+  }
+
+  // ---------- Greeks（Black-76，r≈0；T 以交易年計） ----------
+  // 回傳點數：delta（每 1 點指數）、gamma、theta（每交易日）、vega（每 1% 波動率）
+  function greeks(F, K, T, sig, isCall) {
+    if (!(T > 0 && sig > 0)) { const itm = isCall ? F > K : F < K; return { delta: itm ? (isCall ? 1 : -1) : 0, gamma: 0, theta: 0, vega: 0 }; }
+    const v = sig * Math.sqrt(T), d1 = (Math.log(F / K) + v * v / 2) / v, pdf = Math.exp(-d1 * d1 / 2) / Math.sqrt(2 * Math.PI);
+    return { delta: isCall ? N(d1) : N(d1) - 1, gamma: pdf / (F * v), theta: -F * pdf * sig / (2 * Math.sqrt(T)) / 252, vega: F * pdf * Math.sqrt(T) / 100 };
+  }
+
   // ---------- 市場隱含（風險中立）分布：由波動率微笑推得 ----------
   // P(S_T > X) = −∂C/∂K = N(d2) − F·φ(d1)·√T·σ'(X)（含 skew 修正的數位選擇權價格；r≈0）
   // 以加權最小平方法把波動率微笑擬合成 log-moneyness 的三次多項式（平滑，讓 σ'(K) 連續、密度不鋸齒）
@@ -421,5 +478,5 @@ const M = (() => {
     return { F, S, p, below, above: X => 1 - below(X), between: (a, b) => below(b) - below(a) };
   }
 
-  return { num, clamp, ymd, toDate, fmtDate, N, isTradingDay, addHolidays, marketDist, tradingDaysBetween, parseFutures, parseOptions, indicators, swings, chips, techScore, black, impliedVol, impliedForward, smile, buildDistribution, stdev };
+  return { num, clamp, ymd, toDate, fmtDate, N, isTradingDay, addHolidays, marketDist, parseMargin, shortMargin, positionMargin, greeks, MULT, tradingDaysBetween, parseFutures, parseOptions, indicators, swings, chips, techScore, black, impliedVol, impliedForward, smile, buildDistribution, stdev };
 })();

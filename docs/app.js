@@ -64,6 +64,7 @@
       S.ind = M.indicators(S.bars);
       Object.keys(S).filter(k => /^(bt|cal)\d+$/.test(k)).forEach(k => delete S[k]);   // 資料更新後清除回測快取
       S.ch = M.chips(S.raw);
+      S.margin = M.parseMargin(S.raw.optMargin);   // 期交所公告 A/B/C 值
       S.ts = M.techScore(S.bars, S.ind, S.ch);
       S.sw = M.swings(S.bars, 3, 120);
       if (!S.opts.list.length) throw new Error('查無臺指選擇權資料');
@@ -182,7 +183,9 @@
     const res = S.sw.hi.filter(x => x.p > last).sort((a, b) => a.p - b.p).slice(0, 2);
     const sup = S.sw.lo.filter(x => x.p < last).sort((a, b) => b.p - a.p).slice(0, 2);
     const basisAdj = F - bars[L].c;   // 選定契約遠期價 − 近月期貨價
-    return { c, n, T, F, live, strikes, sm, hvA, hv60A, pkA, sigA, cal, hvUse, hvCal, dist, rows, callWall, putWall, maxPain, def, target, spC, scC, spEVok: spP.evOk, scEVok: scP.evOk, ic, res, sup, basisAdj, dataDate, mkt };
+    // 保證金價外值用的標的指數價格：本機即時模式用盤中加權指數，否則用最新收盤
+    const idxPx = (live && S.live && S.live.spot) ? S.live.spot.c : (S.ch.taiex && S.ch.taiex.c) || F;
+    return { c, n, T, F, live, strikes, sigK, idxPx, sm, hvA, hv60A, pkA, sigA, cal, hvUse, hvCal, dist, rows, callWall, putWall, maxPain, def, target, spC, scC, spEVok: spP.evOk, scEVok: scP.evOk, ic, res, sup, basisAdj, dataDate, mkt };
   }
 
   function render() {
@@ -435,7 +438,8 @@
   function expectedDataDate() {
     const tw = new Date(Date.now() + (new Date().getTimezoneOffset() + 480) * 60000);
     const d = new Date(tw.getFullYear(), tw.getMonth(), tw.getDate()), mins = tw.getHours() * 60 + tw.getMinutes();
-    if (M.isTradingDay(d) && mins >= 17 * 60 + 30) return M.fmtDate(d);
+    // 期交所選擇權日報常於傍晚後才公布（期貨日報較早），因此以 21:30（21:10 更新之後）作為「當日資料應已到位」的判斷點
+    if (M.isTradingDay(d) && mins >= 21 * 60 + 30) return M.fmtDate(d);
     do { d.setDate(d.getDate() - 1); } while (!M.isTradingDay(d));
     return M.fmtDate(d);
   }
@@ -510,6 +514,9 @@
     add(maxGap <= 14 ? 'ok' : 'warn', '期貨歷史資料完整', `${b.length} 個交易日（${b[0].date} ～ ${b[L].date}），最長休市 ${maxGap} 天（${gapAt}${maxGap > 5 ? '，春節/連假' : ''}）${maxGap <= 14 ? '，無缺漏' : '，可能缺資料'}`);
     // 休市日來源
     add(S.holCount > 0 ? 'ok' : 'warn', '休市日（剩餘交易日計算）', S.holCount > 0 ? `已載入證交所官方休市表 ${S.holCount} 天；距到期 ${nTxt(R.n)} 個交易日` : '未取得證交所休市表，改用內建休市日（已含 2026/12/25 與 2027 年公告）');
+    // 保證金參數
+    const mgp = S.margin;
+    add(mgp ? 'ok' : 'warn', '保證金參數（期交所公告）', mgp ? `A 值 ${f0(mgp.A.init)}／B 值 ${f0(mgp.B.init)}／C 值 ${f0(mgp.C.init)}（原始，${mgp.date}）` : '未取得期交所 A/B/C 值，保證金無法試算');
     // 10. 籌碼資料
     const miss = []; if (!S.ch.foreignFut) miss.push('三大法人期貨'); if (!S.ch.foreignOpt) miss.push('三大法人選擇權'); if (!S.ch.pcr.length) miss.push('P/C 比'); if (!S.ch.largeFut) miss.push('大額交易人');
     add(miss.length ? 'warn' : 'ok', '籌碼資料齊全', miss.length ? '缺：' + miss.join('、') : '三大法人、P/C 比、大額交易人皆已取得');
@@ -543,8 +550,13 @@
       if (R.putWall && r.k === R.putWall.k) marks.push('<span class="mk pw">P牆</span>');
       if (r.k === R.maxPain) marks.push('<span class="mk mp">痛點</span>');
       if (srK.some(p => Math.abs(p - r.k) < step / 2)) marks.push('<span class="mk sr">關鍵</span>');
-      const tC = `<b>${f0(r.k)} Call</b><br>權利金 ${f0(r.cp, 1)}（損益兩平 ${f0(r.k + r.cp)}）<br>到期價外機率 ${pct(r.otmC)}<br>賣方勝率 模型 ${pct(r.scW)} / 市場 ${pct(r.scM)}<br>買方勝率 模型 ${pct(r.bcW)} / 市場 ${pct(r.bcM)}<br>賣方期望值 ${sgnTxt(r.scEV, 1)} 點（${sgnTxt(r.scEV * 50)} 元）<br>未平倉 ${f0(C.oi || 0)}・成交 ${f0(C.vol || 0)}`;
-      const tP = `<b>${f0(r.k)} Put</b><br>權利金 ${f0(r.pp, 1)}（損益兩平 ${f0(r.k - r.pp)}）<br>到期價外機率 ${pct(r.otmP)}<br>賣方勝率 模型 ${pct(r.spW)} / 市場 ${pct(r.spM)}<br>買方勝率 模型 ${pct(r.bpW)} / 市場 ${pct(r.bpM)}<br>賣方期望值 ${sgnTxt(r.spEV, 1)} 點（${sgnTxt(r.spEV * 50)} 元）<br>未平倉 ${f0(P.oi || 0)}・成交 ${f0(P.vol || 0)}`;
+      // 賣出一口所需原始保證金、權利金報酬率與 Greeks（Theta＝每交易日時間價值）
+      const mC = S.margin ? M.shortMargin('C', r.k, r.cp, R.idxPx, S.margin) : NaN, mP = S.margin ? M.shortMargin('P', r.k, r.pp, R.idxPx, S.margin) : NaN;
+      const gC = M.greeks(R.F, r.k, R.T, R.sigK(r.k), true), gP = M.greeks(R.F, r.k, R.T, R.sigK(r.k), false);
+      const xC = S.margin ? `<br>賣出保證金 ${f0(mC)} 元（報酬率 ${pct(r.cp * M.MULT / mC, 1)}）<br>Theta ${f0(gC.theta, 1)} 點/日・Vega ${f0(gC.vega, 1)} 點/1%IV` : '';
+      const xP = S.margin ? `<br>賣出保證金 ${f0(mP)} 元（報酬率 ${pct(r.pp * M.MULT / mP, 1)}）<br>Theta ${f0(gP.theta, 1)} 點/日・Vega ${f0(gP.vega, 1)} 點/1%IV` : '';
+      const tC = `<b>${f0(r.k)} Call</b><br>權利金 ${f0(r.cp, 1)}（損益兩平 ${f0(r.k + r.cp)}）<br>到期價外機率 ${pct(r.otmC)}<br>賣方勝率 模型 ${pct(r.scW)} / 市場 ${pct(r.scM)}<br>買方勝率 模型 ${pct(r.bcW)} / 市場 ${pct(r.bcM)}<br>賣方期望值 ${sgnTxt(r.scEV, 1)} 點（${sgnTxt(r.scEV * 50)} 元）<br>未平倉 ${f0(C.oi || 0)}・成交 ${f0(C.vol || 0)}${xC}`;
+      const tP = `<b>${f0(r.k)} Put</b><br>權利金 ${f0(r.pp, 1)}（損益兩平 ${f0(r.k - r.pp)}）<br>到期價外機率 ${pct(r.otmP)}<br>賣方勝率 模型 ${pct(r.spW)} / 市場 ${pct(r.spM)}<br>買方勝率 模型 ${pct(r.bpW)} / 市場 ${pct(r.bpM)}<br>賣方期望值 ${sgnTxt(r.spEV, 1)} 點（${sgnTxt(r.spEV * 50)} 元）<br>未平倉 ${f0(P.oi || 0)}・成交 ${f0(P.vol || 0)}${xP}`;
       const itmC = r.k < R.F ? 'itm' : '', itmP = r.k > R.F ? 'itm' : '';
       const dTxt = (o) => isFinite(o.delta) ? o.delta.toFixed(3) + (o.dEst ? '*' : '') : '-';
       return `<tr class="${r === atmK ? 'atm' : ''}">
@@ -570,18 +582,26 @@
       ${w != null ? `<div class="ring xl" style="--p:${(w * 100).toFixed(0)};--c:${w >= R.target ? 'var(--accent)' : 'var(--accent2)'}"><b>${pct(w, 0)}</b></div>` : ''}</div>
       <span class="tag ${pref === key ? 'fav' : ''}">${pref === key ? '★ 依技術面優先' : '備選'}</span>${body}</div>`;
     const sp = R.spC, sc = R.scC, ic = R.ic, d = R.dist;
+    // 保證金列：原始/維持保證金與「權利金 ÷ 原始保證金」報酬率
+    const mgRows = (legs, credit) => {
+      const m = marginFor(legs); if (!m) return [];
+      return [['原始保證金', `${f0(m.init)} 元（報酬率 <b>${pct(credit * M.MULT / m.init, 1)}</b>）`], ['維持保證金', `${f0(m.maint)} 元`]];
+    };
     let h = '';
     h += card('sp', 'Sell Put 賣出賣權', sp && sp.spW, sp ? f0(sp.k) + ' P' : '—', sp ? `<div class="payoff">${Charts.payoff([{ type: 'P', k: sp.k, prem: sp.pp, qty: -1 }], d, { be: [sp.k - sp.pp] })}</div>${rows([
       ['模型' + winName, `<b>${pct(sp.spW)}</b>`], ['市場隱含', `${pct(sp.spM)}（<span class="${cls(sp.spW - sp.spM)}">${sgnTxt((sp.spW - sp.spM) * 100, 1)}%</span>）`],
       ['權利金', `${f0(sp.pp, 1)} 點 ≈ ${f0(sp.pp * 50)} 元`], ['損益兩平', f0(sp.k - sp.pp, 1)], ['期望值', `<span class="${cls(sp.spEV)}">${sgnTxt(sp.spEV, 1)} 點</span>`],
+      ...mgRows([{ type: 'P', k: sp.k, prem: sp.pp, qty: -1 }], sp.pp),
       ['Delta / 未平倉', `${sp.s.P && isFinite(sp.s.P.delta) ? sp.s.P.delta.toFixed(3) : '-'} / ${f0(sp.s.P ? sp.s.P.oi : 0)}`]])}${evWarn(R.spEVok)}` : none);
     h += card('sc', 'Sell Call 賣出買權', sc && sc.scW, sc ? f0(sc.k) + ' C' : '—', sc ? `<div class="payoff">${Charts.payoff([{ type: 'C', k: sc.k, prem: sc.cp, qty: -1 }], d, { be: [sc.k + sc.cp] })}</div>${rows([
       ['模型' + winName, `<b>${pct(sc.scW)}</b>`], ['市場隱含', `${pct(sc.scM)}（<span class="${cls(sc.scW - sc.scM)}">${sgnTxt((sc.scW - sc.scM) * 100, 1)}%</span>）`],
       ['權利金', `${f0(sc.cp, 1)} 點 ≈ ${f0(sc.cp * 50)} 元`], ['損益兩平', f0(sc.k + sc.cp, 1)], ['期望值', `<span class="${cls(sc.scEV)}">${sgnTxt(sc.scEV, 1)} 點</span>`],
+      ...mgRows([{ type: 'C', k: sc.k, prem: sc.cp, qty: -1 }], sc.cp),
       ['Delta / 未平倉', `${sc.s.C && isFinite(sc.s.C.delta) ? sc.s.C.delta.toFixed(3) : '-'} / ${f0(sc.s.C ? sc.s.C.oi : 0)}`]])}${evWarn(R.scEVok)}` : none);
     h += card('ic', '雙賣區間（勒式）', ic && ic.win, ic ? `${f0(ic.put.k)}P / ${f0(ic.call.k)}C` : '—', ic ? `<div class="payoff">${Charts.payoff([{ type: 'P', k: ic.put.k, prem: ic.put.pp, qty: -1 }, { type: 'C', k: ic.call.k, prem: ic.call.cp, qty: -1 }], d, { be: [ic.put.k - ic.credit, ic.call.k + ic.credit] })}</div>${rows([
       ['同時' + winName, `<b>${pct(ic.win)}</b>`], ['合計權利金', `${f0(ic.credit, 1)} 點 ≈ ${f0(ic.credit * 50)} 元`],
       ['損益兩平', `${f0(ic.put.k - ic.credit)} ～ ${f0(ic.call.k + ic.credit)}`], ['期望值', `<span class="${cls(ic.ev)}">${sgnTxt(ic.ev, 1)} 點</span>`],
+      ...mgRows([{ type: 'P', k: ic.put.k, prem: ic.put.pp, qty: -1 }, { type: 'C', k: ic.call.k, prem: ic.call.cp, qty: -1 }], ic.credit),
       ['建議保護', `買 ${f0(snapK(ic.put.k - 500, -1))}P / ${f0(snapK(ic.call.k + 500, 1))}C 成鐵兀鷹`]])}` : none);
     $('strategies').innerHTML = h;
     $('anaStrat').innerHTML = analysisText(R).strat;
@@ -604,6 +624,20 @@
     renderBacktest(R);
     $('anaTech').innerHTML = analysisText(R).tech;
     collapsible('#anaTech');
+  }
+
+  // ---------- 保證金與 Greeks 共用 ----------
+  // legs：[{type, k, prem, qty(賣出為負)}]；回傳原始/維持保證金（元）與組合明細
+  function marginFor(legs) {
+    if (!S.margin || !legs.length) return null;
+    const i = M.positionMargin(legs, S.R.idxPx, S.margin, 'init'), m = M.positionMargin(legs, S.R.idxPx, S.margin, 'maint');
+    return { init: i.total, maint: m.total, parts: i.parts };
+  }
+  // 部位 Greeks（點）：以各履約價隱含波動率、選定契約遠期價與剩餘時間計算，乘上口數與方向
+  function greeksFor(legs) {
+    const R = S.R, g = { delta: 0, gamma: 0, theta: 0, vega: 0 };
+    for (const l of legs) { const x = M.greeks(R.F, l.k, R.T, R.sigK(l.k), l.type === 'C'); for (const k in g) g[k] += l.qty * x[k]; }
+    return g;
   }
 
   // ---------- 自訂策略試算 ----------
@@ -659,7 +693,22 @@
       ${st('最大虧損', money(maxL), isFinite(maxL) ? `≈ ${f0(maxL * 50)} 元` : '務必設停損', 'down')}
       ${st('風險報酬比', isFinite(maxP) && isFinite(maxL) && maxL < 0 ? '1 : ' + (maxP / -maxL).toFixed(2) : '—', '最大獲利 ÷ 最大虧損')}
       ${st('口數合計', S.legs.reduce((a, l) => a + l.qty, 0) + ' 口', '未含手續費與交易稅')}
-    </div>`;
+    </div>${builderRisk(legs, credit)}`;
+  }
+  // 保證金與 Greeks 區塊（自訂策略試算）
+  function builderRisk(legs, credit) {
+    const R = S.R, m = marginFor(legs), g = greeksFor(legs);
+    const st = (t, v, d, c) => `<div class="bst"><div class="t">${t}</div><div class="v ${c || ''}">${v}</div><div class="d">${d || ''}</div></div>`;
+    const mg = m ? `
+      ${st('原始保證金', `${f0(m.init)} 元`, `維持 ${f0(m.maint)} 元`)}
+      ${st('權利金報酬率', credit > 0 && m.init > 0 ? pct(credit * M.MULT / m.init, 1) : '—', credit > 0 ? '淨收權利金 ÷ 原始保證金' : '買方付權利金，無保證金報酬率')}` : st('保證金', '—', '未取得期交所 A/B/C 值');
+    const parts = m && m.parts.length ? `<p class="note" style="padding:0;margin:6px 0 0">保證金組合：${m.parts.map(p => `${p.kind}（${p.desc}）${f0(p.amt)} 元`).join('；')}。依期交所公告 A/B/C 值（${S.margin.date.slice(5).replace('-', '/')}）與加權指數 ${f0(R.idxPx, 2)} 計算，實際以期貨商計收為準。</p>` : '';
+    return `<h4 class="subh">保證金與風險指標（Greeks）</h4><div class="bstats">${mg}
+      ${st('Delta', `${sgnTxt(g.delta, 3)}`, `指數漲 100 點 ≈ ${sgnTxt(g.delta * 100 * M.MULT)} 元`, cls(g.delta))}
+      ${st('Theta（每交易日，瞬時）', `${sgnTxt(g.theta, 1)} 點`, `≈ ${sgnTxt(g.theta * M.MULT)} 元／天（時間價值）`, cls(g.theta))}
+      ${st('Gamma', `${sgnTxt(g.gamma * 100, 3)}`, '指數每漲 100 點，Delta 的變化', cls(g.gamma))}
+      ${st('Vega（IV +1%）', `${sgnTxt(g.vega, 1)} 點`, `≈ ${sgnTxt(g.vega * M.MULT)} 元`, cls(g.vega))}
+    </div>${parts}`;
   }
   document.getElementById('presetSeg').addEventListener('click', e => { const b = e.target.closest('button'); if (!b || !S.R) return; preset(b.dataset.p); renderBuilder(); });
   document.getElementById('addLeg').addEventListener('click', () => { if (!S.R) return; S.legs = S.legs || []; S.legs.push({ side: 'S', type: 'P', k: snapK(S.R.F * (1 - S.R.dist.s), -1), qty: 1 }); renderBuilder(); });
@@ -800,6 +849,8 @@
       <h4>技術綜合分數</h4><p>均線趨勢 25%、MACD 15%、RSI 10%、KD 10%、布林位置 10%、價量/未平倉（全月份）15%、籌碼 15%。RSI/布林在極端區轉為均值回歸訊號。</p>
       <h4>到期價格分布</h4><p>遠期價以買賣權平價推得；波動率＝ATM IV 50%＋校正後 HV 50%（HV 乘上過去一年「實際波動 ÷ HV 預估」的 RMS 校正係數，上限 1.5；日盤高低價波動因不含夜盤跳空、回測低估約 1.8 倍，不納入）；市場隱含分布由平滑後的波動率微笑以含 skew 修正的數位選擇權公式推得；分布＝常態 55%（依技術分數漂移最多 ±0.35σ）＋歷史波動標準化報酬 45%（保留台股肥尾與偏態）。</p>
       <h4>結算基準</h4><p>依期交所臺指選擇權契約規格：交易標的為臺灣證券交易所發行量加權股價指數，歐式、每點 50 元、現金結算；最後結算價＝到期日證交所收盤前 30 分鐘（13:00～13:30）指數之簡單算術平均。到期契約最後交易日交易至 13:30；到期日遇休市順延至次一營業日。剩餘交易日依證交所官方休市表計算。</p>
+      <h4>保證金</h4><p>依期交所「指數選擇權保證金計收方式」與每日公告之 A／B／C 值：賣出單一部位＝權利金市值＋MAX(A值−價外值, B值)，價外值以加權指數計算；Call 空頭價差／Put 多頭價差（貸方價差）＝履約價差×50；Call 多頭價差／Put 空頭價差（借方價差）免保證金；賣出勒式／跨式＝MAX(Call 保證金, Put 保證金)＋保證金較低方之權利金市值＋C值（適用自然人等身分）；買進部位免保證金。自訂策略會自動配對成最省保證金的合法組合；鐵兀鷹視為兩組貸方價差。報酬率＝淨收權利金÷原始保證金。實際金額以期貨商計收為準。</p>
+      <h4>Greeks</h4><p>以 Black-76 模型、各履約價隱含波動率、選定契約遠期價與剩餘交易日計算：Delta＝指數每漲 1 點的權利金變化；Theta＝每過一個交易日的時間價值變化（賣方為正收入）；Gamma＝指數每漲 100 點 Delta 的變化；Vega＝隱含波動率每上升 1% 的權利金變化。部位數值已乘上口數與買賣方向。</p>
       <h4>勝率</h4><p>勝率皆以「到期結算的加權指數」計算。賣方「含權利金」勝率＝到期未越過損益兩平點的機率；「到期價外」＝不被履約機率；買方勝率＝越過損益兩平點的機率。市場隱含勝率以各履約價隱含波動率（波動率微笑）用 Black-76 反推。權利金採期交所結算價。</p>
       <h4>名詞解釋</h4><ul>
         <li><b>勝率（含權利金）</b>：到期結算時，這筆交易不賠錢的機率。賣方以「結算價沒越過損益兩平點」為勝。</li>

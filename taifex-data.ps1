@@ -226,6 +226,8 @@ function Build-Market([switch]$Force) {
     $largeFut = Normalize-Dataset (Get-CachedText 'LargeFut' ($api + 'OpenInterestOfLargeTradersFutures') 20 -Force:$Force) @('Date','Contract','ContractName','SettlementMonth','TypeOfTraders','Top5Buy','Top5Sell','Top10Buy','Top10Sell','OIOfMarket') @('"Contract":"TX"') { param($f) $f[1] -eq 'TX' }
     $largeOpt = Normalize-Dataset (Get-CachedText 'LargeOpt' ($api + 'OpenInterestOfLargeTradersOptions') 20 -Force:$Force) @('Date','Contract','ContractName','CallPut','SettlementMonth','TypeOfTraders','Top5Buy','Top5Sell','Top10Buy','Top10Sell','OIOfMarket') @('"Contract":"TXO"') { param($f) $f[1] -eq 'TXO' }
     $twse     = Ensure-Array (Get-CachedText 'TwseIndex' 'https://openapi.twse.com.tw/v1/indicesReport/MI_5MINS_HIST' 20 -Force:$Force)
+    # 期交所公告之臺指選擇權風險保證金 A/B/C 值（原始/維持/結算），用於賣方保證金試算
+    $optMargin = Normalize-Dataset (Get-CachedText 'IndexMargin' ($api + 'IndexFuturesAndOptionsMargining') 60 -Force:$Force) @('Contract','ClearingMargin','MaintenanceMargin','InitialMargin','Date') @('"Contract":"臺指選擇權風險保證金') { param($f) $f[0] -like '臺指選擇權風險保證金*' }
     # 證交所每日收盤行情：加權指數收盤與官方漲跌（TXO 結算標的）
     $taiexDay = Filter-JsonLines (Get-CachedText 'TwseMiIndex' 'https://openapi.twse.com.tw/v1/exchangeReport/MI_INDEX' 20 -Force:$Force) @('"指數":"發行量加權股價指數"')
     # 證交所官方休市日（TXO 交易日與證交所相同），用於計算剩餘交易日
@@ -245,7 +247,7 @@ function Build-Market([switch]$Force) {
         '"futCsv":' + (To-JsonString $futCsv) + ',' +
         '"deltaCsv":' + (To-JsonString $delta) + ',' +
         '"opt":' + $opt + ',"futDay":' + $futDay + ',"pcr":' + $pcr + ',"instFut":' + $instFut + ',"instOpt":' + $instOpt +
-        ',"largeFut":' + $largeFut + ',"largeOpt":' + $largeOpt + ',"twseIndex":' + $twse + ',"taiexDay":' + $taiexDay + ',"futNight":' + (To-JsonString $futNight) + ',"holidays":' + $holidays + '}'
+        ',"largeFut":' + $largeFut + ',"largeOpt":' + $largeOpt + ',"twseIndex":' + $twse + ',"taiexDay":' + $taiexDay + ',"futNight":' + (To-JsonString $futNight) + ',"optMargin":' + $optMargin + ',"holidays":' + $holidays + '}'
     $script:MarketCache = $json
     $script:MarketCacheTime = Get-Date
     Write-Log "市場資料完成 ($([math]::Round($json.Length/1024)) KB)"
