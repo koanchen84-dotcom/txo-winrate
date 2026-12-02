@@ -62,7 +62,7 @@ const Review = (() => {
       const win = sc.filter(s => s.p > 0).length;
       add(win === sc.length ? 'ok' : win ? 'warn' : 'bad', `看法「${DIRS[v.dir]}」${win === sc.length ? '成真時會獲利' : win ? '成真時只有部分情況獲利' : '成真時反而虧損'}`, sc.map(mv).join('；'));
       const best = Math.max(...sc.map(s => s.p));
-      if (win && isFinite(c.maxP) && c.maxP > 0 && best < c.maxP * .4) add('warn', '看對了也只拿到少部分獲利', `看法成真時最多賺 ${f0(best, 1)} 點，組合的最大獲利是 ${f0(c.maxP, 1)} 點，代表行情要走得比你預期更遠才划算。`);
+      if (win && isFinite(c.maxP) && c.maxP > 0 && c.maxP < c.F * .2 && best < c.maxP * .4) add('warn', '看對了也只拿到少部分獲利', `看法成真時最多賺 ${f0(best, 1)} 點，組合的最大獲利是 ${f0(c.maxP, 1)} 點，代表行情要走得比你預期更遠才划算。`);
       add(wr.every(s => s.p >= 0) ? 'ok' : 'warn', '如果看錯，或走得比預期遠', wr.map(s => mv(s) + (s.p < 0 ? `（${yuan(s.p)}）` : '')).join('；'));
     }
     // 找出第一個會虧損的大幅行情，避免顯示「約賠 0 元」而誤以為安全
@@ -86,7 +86,7 @@ const Review = (() => {
     // 5 勝率與期望值
     const gap = c.winM - c.winK;
     add(c.winK >= .7 && c.ev < 0 ? 'warn' : 'info', '勝率與期望值', `市場隱含勝率 ${(c.winK * 100).toFixed(0)}%、模型勝率 ${(c.winM * 100).toFixed(0)}%；模型期望值 ${c.ev >= 0 ? '+' : '−'}${f0(Math.abs(c.ev), 1)} 點。${c.winK >= .7 && c.ev < 0 ? '勝率高但期望值為負：常小賺，偶爾大賠。' : ''}${Math.abs(gap) > .08 ? '兩個勝率差很多，代表模型假設的波動與市場不同，請不要只看其中一個。' : ''}`);
-    if (isFinite(c.maxP) && isFinite(c.maxL) && c.maxL < 0 && -c.maxL / c.maxP >= 5) add('warn', '賺小賠大', `最多賺 ${f0(c.maxP, 1)} 點、最多賠 ${f0(-c.maxL, 1)} 點；賠一次要賺 ${f0(-c.maxL / c.maxP, 1)} 次才補得回來。`);
+    if (isFinite(c.maxP) && c.maxP > 0 && isFinite(c.maxL) && c.maxL < 0 && -c.maxL / c.maxP >= 5) add('warn', '賺小賠大', `最多賺 ${f0(c.maxP, 1)} 點、最多賠 ${f0(-c.maxL, 1)} 點；賠一次要賺 ${f0(-c.maxL / c.maxP, 1)} 次才補得回來。`);
     // 6 流動性
     const bad = (c.liq || []).filter(x => x.why);
     if (bad.length) add('warn', '部分履約價可能不好成交', bad.map(x => `${x.name}：${x.why}`).join('；'));
