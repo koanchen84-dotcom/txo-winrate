@@ -331,5 +331,8 @@ td.lv::after{content:"";position:absolute;top:4px;right:3px;width:5px;height:5px
 .rvi.bad{border-color:var(--up)} .rvi.bad>span{background:var(--up)} .rvi.warn{border-color:var(--gold)} .rvi.warn>span{background:var(--gold);color:#111} .rvi.ok{border-color:var(--accent2)} .rvi.ok>span{background:var(--accent2)}
 .stress{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;text-align:center} .stress b{font-size:11.5px;display:block} .stress small{color:var(--muted)} .sb{height:96px;position:relative;border-radius:6px;background:linear-gradient(var(--line2),var(--line2)) center/100% 1px no-repeat} .sb i{position:absolute;left:22%;right:22%;border-radius:3px} .sb i.p{bottom:50%;background:var(--up)} .sb i.n{top:50%;background:var(--down)}
 table.cmp td:first-child{text-align:left;white-space:normal;min-width:170px} table.cmp small{display:block;color:var(--muted);font-size:11px}
-@media (max-width:760px){ .idea input{font-size:16px} .idea-f{grid-template-columns:1fr 1fr} .stress b{font-size:9.5px} .bottomnav button{font-size:10px} .lctl label{width:100%} .ltoc{flex-wrap:nowrap;overflow-x:auto} .ltoc button{flex:0 0 auto} }
+@media (max-width:760px){ .idea input{font-size:16px} .idea-f{grid-template-columns:1fr 1fr} .stress b{font-size:9.5px} .lctl label{width:100%} .ltoc{flex-wrap:nowrap;overflow-x:auto} .ltoc button{flex:0 0 auto} }
 table.cmp .btn.sm{margin-top:5px}
+
+/* 底部導覽：彩色圖示、文字一致 */
+@media (max-width:760px){ .bottomnav button{font-size:11px;font-weight:600;line-height:1.3;padding:5px 0 3px;min-width:0} .bottomnav button i{width:24px;height:24px;display:block;filter:saturate(.75);opacity:.72} .bottomnav button i svg{width:24px;height:24px;display:block} .bottomnav button.on i{filter:none;opacity:1;transform:scale(1.1)} }
