@@ -1031,12 +1031,12 @@
   async function checkVersion(auto) {
     if (!location.protocol.startsWith('http') || !myVer || $('newVer')) return;
     try {
-      const h = await (await fetch('index.html?chk=' + Date.now(), { cache: 'no-store' })).text(), v = (h.match(\/app\.js\?v=(\d+)\/) || [])[1];
+      const h = await (await fetch('index.html?chk=' + Date.now(), { cache: 'no-store' })).text(), v = (h.match(/app\.js\?v=(\d+)/) || [])[1];
       if (!v || +v <= +myVer) return;
       const go = () => { const q = new URLSearchParams(location.search); q.set('v', v); location.replace(location.pathname + '?' + q); };
       let tried = null; try { tried = sessionStorage.getItem('txoVer'); sessionStorage.setItem('txoVer', v); } catch (_) { }
-      if (auto && tried !== v) return go();   \/\/ 同一版本只自動換一次，避免重複載入
-      document.body.insertAdjacentHTML('beforeend', '<button id="newVer" class="newver">有新版本，點這裡更新<\/button>');
+      if (auto && tried !== v) return go();   // 同一版本只自動換一次，避免重複載入
+      document.body.insertAdjacentHTML('beforeend', '<button id="newVer" class="newver">有新版本，點這裡更新</button>');
       $('newVer').addEventListener('click', go);
     } catch (_) { }
   }
