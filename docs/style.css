@@ -308,3 +308,28 @@ canvas{width:100%;display:block}
 td.lv::after{content:"";position:absolute;top:4px;right:3px;width:5px;height:5px;border-radius:50%;background:var(--down)}
 .kv.ns{grid-column:span 2} .kv.ns b{font-weight:700}
 .subh{margin:14px 0 8px;font-size:13px;color:var(--accent)}
+
+/* ---------- 科普 ---------- */
+.ltoc{display:flex;gap:6px;flex-wrap:wrap}
+.ltoc button{background:var(--card);border:1px solid var(--line);color:var(--muted);border-radius:999px;padding:5px 11px;font-size:12.5px;cursor:pointer;font-family:inherit}
+.ltoc button:hover{color:var(--text);border-color:var(--accent)}
+.lsec{scroll-margin-top:72px} .lsec h2{font-size:17px;margin-bottom:10px} .lsec h2 em{font-style:normal;display:inline-grid;place-items:center;width:26px;height:26px;border-radius:50%;background:var(--accent);color:#111;font-size:13px;margin-right:8px}
+.lsec p{margin:8px 0} .lsec li{margin:5px 0}
+.lsvg{width:100%;max-width:720px;display:block;margin:6px auto}
+.lgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(250px,100%),1fr));gap:12px;margin:10px 0}
+.lcard{background:var(--card2);border-radius:12px;padding:10px 12px} .lcard h4{margin:0;display:flex;justify-content:space-between;font-size:14px} .lcard h4 span{font-size:11.5px;color:var(--accent);font-weight:600} .lcard p{margin:3px 0;font-size:12.5px}
+.lmap{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr));gap:6px} .lmap div{display:flex;gap:8px;background:var(--card2);border-radius:9px;padding:7px 10px;font-size:13px} .lmap span{color:var(--muted)} .lmap i{font-style:normal;color:var(--accent)}
+.lctl{display:flex;gap:14px;flex-wrap:wrap;align-items:flex-end} .lctl label{font-size:12.5px;color:var(--muted);display:flex;flex-direction:column;gap:4px} .lctl label b{color:var(--accent)}
+.lx{grid-template-columns:repeat(auto-fill,minmax(130px,1fr))}
+.lgk{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(220px,100%),1fr));gap:8px;margin-top:10px} .lgk div{border-left:3px solid var(--accent);padding:4px 10px} .lgk span,.lgk small{display:block;font-size:12.5px} .lgk small{color:var(--muted)}
+.lq{border-bottom:1px solid var(--line);padding:8px 0} .lq summary{cursor:pointer;font-weight:600}
+/* ---------- 想法與檢視 ---------- */
+.idea{background:var(--card2);border-radius:12px;padding:12px;margin-bottom:12px} .idea label{font-size:12px;color:var(--muted)} .idea-in{display:flex;gap:8px;margin-top:4px}
+.idea input{background:var(--card);border:1px solid var(--line);color:var(--text);border-radius:9px;padding:8px 10px;font-size:14px;font-family:inherit;min-width:0;width:100%} .idea-f{margin:8px 0 0}
+.btn{background:var(--accent);color:#111;border:0;border-radius:9px;padding:8px 16px;font-weight:700;cursor:pointer;font-family:inherit;white-space:nowrap} .btn.sm{padding:4px 10px;font-size:12px}
+.rv{display:grid;gap:6px} .rvi{display:grid;grid-template-columns:24px 1fr;gap:8px;background:var(--card2);border-radius:10px;padding:8px 10px;border-left:3px solid var(--line2)} .rvi>span{width:20px;height:20px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:800;background:var(--line2)} .rvi small{display:block;color:var(--muted);font-size:12.5px}
+.rvi.bad{border-color:var(--up)} .rvi.bad>span{background:var(--up)} .rvi.warn{border-color:var(--gold)} .rvi.warn>span{background:var(--gold);color:#111} .rvi.ok{border-color:var(--accent2)} .rvi.ok>span{background:var(--accent2)}
+.stress{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;text-align:center} .stress b{font-size:11.5px;display:block} .stress small{color:var(--muted)} .sb{height:96px;position:relative;border-radius:6px;background:linear-gradient(var(--line2),var(--line2)) center/100% 1px no-repeat} .sb i{position:absolute;left:22%;right:22%;border-radius:3px} .sb i.p{bottom:50%;background:var(--up)} .sb i.n{top:50%;background:var(--down)}
+table.cmp td:first-child{text-align:left;white-space:normal;min-width:170px} table.cmp small{display:block;color:var(--muted);font-size:11px}
+@media (max-width:760px){ .idea input{font-size:16px} .idea-f{grid-template-columns:1fr 1fr} .stress b{font-size:9.5px} .bottomnav button{font-size:10px} .lctl label{width:100%} .ltoc{flex-wrap:nowrap;overflow-x:auto} .ltoc button{flex:0 0 auto} }
+table.cmp .btn.sm{margin-top:5px}

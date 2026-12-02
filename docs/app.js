@@ -699,7 +699,7 @@
         <span class="pm">權利金 ${f0(prem, 1)}</span>
         <button class="del" data-del="${i}" title="刪除">✕</button></div>`;
     }).join('') || '<p class="muted">按上方範本或「新增一隻腳」開始組合策略。</p>';
-    if (!S.legs.length) { $('bPayoff').innerHTML = ''; $('bStats').innerHTML = ''; return; }
+    if (!S.legs.length) { $('bPayoff').innerHTML = ''; $('bStats').innerHTML = ''; renderReview(null); return; }
     const legs = S.legs.map(l => { const r = rowAt(l.k); return { type: l.type, k: l.k, prem: r ? (l.type === 'C' ? r.cp : r.pp) : 0, qty: (l.side === 'S' ? -1 : 1) * l.qty }; });
     const pnl = x => legs.reduce((a, l) => a + l.qty * ((l.type === 'C' ? Math.max(x - l.k, 0) : Math.max(l.k - x, 0)) - l.prem), 0);
     const sumP = (dist, f) => dist.p.reduce((a, v, j) => a + v * f(dist.S[j]), 0);
@@ -722,7 +722,105 @@
       ${st('風險報酬比', isFinite(maxP) && isFinite(maxL) && maxL < 0 ? '1 : ' + (maxP / -maxL).toFixed(2) : '—', '最大獲利 ÷ 最大虧損')}
       ${st('口數合計', S.legs.reduce((a, l) => a + l.qty, 0) + ' 口', '未含手續費與交易稅')}
     </div>${builderRisk(legs, credit)}`;
+    const putNet = legs.filter(l => l.type === 'P').reduce((a, l) => a + l.qty, 0);
+    renderReview({ legs, pnl, maxP, maxL, ev, winM, winK, credit, nakedPut: putNet < 0 });
   }
+  // ---------- 你的想法 → 策略檢視 ----------
+  const viewNow = () => { const n = id => Math.max(0, +$(id).value || 0), t = [n('vLo'), n('vHi')].filter(x => x > 0).sort((a, b) => a - b); return { dir: $('vDir').value, iv: $('vIv').value, loss: n('vLoss'), targets: t }; };
+  const sd1 = R => R.F * (R.sm.atm > 0 ? R.sm.atm : R.sigA) * Math.sqrt(R.T);   // 市場隱含 1σ（點）
+  // 只挑有報價的履約價（沒有報價的只有模型估價，不適合拿來比較）
+  function snapPx(k, type, dir = 0) {
+    const ks = S.R.rows.filter(r => r.s[type] && r.s[type].settle > 0).map(r => r.k), c = dir > 0 ? ks.filter(x => x >= k) : dir < 0 ? ks.filter(x => x <= k) : ks;
+    return c.length ? c.reduce((a, x) => Math.abs(x - k) < Math.abs(a - k) ? x : a, c[0]) : null;
+  }
+  // σ 距離 → 實際履約價；有填目標價時，主要履約價改用你的目標
+  function structLegs(st, v) {
+    const R = S.R, sd = sd1(R), out = [], T = v.targets, kOf = (side, type, z) => {
+      if (T.length === 2 && v.dir === 'flat' && side === 'S' && st.length === 4 && z) return type === 'P' ? T[0] : T[1];
+      if (T.length === 1 && side === 'S' && ((v.dir === 'notdown' && type === 'P') || (v.dir === 'notup' && type === 'C') || (v.dir === 'up' && type === 'C' && z > 0) || (v.dir === 'down' && type === 'P' && z < 0 && st[0][0] === 'B'))) return T[0];
+      return null;
+    };
+    for (const [side, type, z] of st) {
+      let want = kOf(side, type, z);
+      if (want == null && side === 'B' && st.length > 1) {   // 保護腳跟著主要履約價平移
+        const i = st.findIndex(x => x[0] === 'S' && x[1] === type && Math.sign(x[2]) === Math.sign(z)), w = i >= 0 ? kOf(...st[i]) : null;
+        if (w != null && v.dir !== 'up' && v.dir !== 'down') want = w + (z - st[i][2]) * sd;
+      }
+      const k = snapPx(want ?? R.F + z * sd, type); if (k == null) return null;
+      const e = out.find(l => l.side === side && l.type === type && l.k === k); if (e) e.qty++; else out.push({ side, type, k, qty: 1 });
+    }
+    if (new Set(out.map(l => l.type + l.k)).size !== out.length) return null;   // 履約價重疊就不提供
+    return fitLoss(out, v.loss);
+  }
+  // 有設定可承受虧損時，把收權利金的保護腳往內移，直到最大虧損在範圍內；做不到就維持原樣（表格會標「超過」）
+  function fitLoss(legs, loss) {
+    const ok = ls => { const q = quick(ls); return q.maxL !== -Infinity && -q.maxL * 50 <= loss && q.maxP > 0; };
+    if (!(loss > 0) || ok(legs) || quick(legs).cr <= 0) return legs;
+    let cur = legs.map(l => ({ ...l }));
+    for (let n = 0; n < 80; n++) {
+      let moved = false;
+      for (const b of cur.filter(l => l.side === 'B')) {
+        const s = cur.find(l => l.side === 'S' && l.type === b.type), dir = Math.sign(s ? s.k - b.k : 0); if (!dir) continue;
+        const k = snapPx(b.k + dir, b.type, dir); if (k != null && k !== s.k && Math.sign(s.k - k) === dir) { b.k = k; moved = true; }
+      }
+      if (ok(cur)) return cur; if (!moved) break;
+    }
+    return legs;
+  }
+  // 幫沒有保護的賣出腳加上外側買進腳（距離 0.6σ），供比較
+  function addWings(legs) {
+    const R = S.R, sd = sd1(R), out = legs.map(l => ({ ...l }));
+    for (const type of ['C', 'P']) {
+      const net = legs.filter(l => l.type === type).reduce((a, l) => a + (l.side === 'S' ? -1 : 1) * l.qty, 0);
+      if (net >= 0) continue;
+      const ks = legs.filter(l => l.type === type && l.side === 'S').map(l => l.k), k0 = type === 'C' ? Math.max(...ks) : Math.min(...ks), k = snapPx(k0 + (type === 'C' ? 1 : -1) * .6 * sd, type, type === 'C' ? 1 : -1);
+      if (k == null) continue;
+      if ((type === 'C' ? k > k0 : k < k0) && !out.some(l => l.type === type && l.k === k)) out.push({ side: 'B', type, k, qty: -net });
+    }
+    return out.length > legs.length ? fitLoss(out, viewNow().loss) : null;
+  }
+  function quick(ls) {   // 組合摘要，供比較
+    const R = S.R, L = ls.map(l => { const r = rowAt(l.k); return { type: l.type, k: l.k, prem: l.type === 'C' ? r.cp : r.pp, qty: (l.side === 'S' ? -1 : 1) * l.qty }; });
+    const p = x => L.reduce((a, l) => a + l.qty * ((l.type === 'C' ? Math.max(x - l.k, 0) : Math.max(l.k - x, 0)) - l.prem), 0), v = [0, ...L.map(l => l.k), R.F * 3].map(p), cn = L.filter(l => l.type === 'C').reduce((a, l) => a + l.qty, 0), m = marginFor(L);
+    return { maxP: cn > 0 ? Infinity : Math.max(...v), maxL: cn < 0 ? -Infinity : Math.min(...v), win: R.mkt.p.reduce((a, q, j) => a + (p(R.mkt.S[j]) > 0 ? q : 0), 0), cr: -L.reduce((a, l) => a + l.qty * l.prem, 0), init: m ? m.init : NaN };
+  }
+  const legTxt = ls => ls.map(l => `${l.side === 'S' ? '賣' : '買'} ${f0(l.k)}${l.type}${l.qty > 1 ? '×' + l.qty : ''}`).join('、');
+  function cmpRow(name, desc, ls, key) {
+    const q = quick(ls), lim = viewNow().loss, over = lim > 0 && (q.maxL === -Infinity || -q.maxL * 50 > lim);
+    return `<tr><td><b>${name}</b><small>${legTxt(ls)}${desc ? '・' + desc : ''}</small>${key === 'cur' ? '' : `<button class="btn sm" data-load="${key}">載入</button>`}</td><td>${q.cr >= 0 ? '收' : '付'} ${f0(Math.abs(q.cr), 1)}</td><td>${isFinite(q.maxP) ? f0(q.maxP, 1) : '無上限'}</td><td class="${over ? 'down' : ''}">${q.maxL === -Infinity ? '無上限' : f0(-q.maxL, 1)}${over ? ' 超過' : ''}</td><td>${pct(q.win, 0)}</td><td>${isFinite(q.init) ? f0(q.init) : '-'}</td></tr>`;
+  }
+  function renderReview(c) {
+    const R = S.R, v = viewNow(); v.conflict = Review.conflict(v, R.F);
+    let h = '<h4 class="subh">依你的想法檢視</h4>'; S.cmp = {};
+    if (c) {
+      const liq = S.legs.map(l => { const r = rowAt(l.k), q = r && r.s[l.type], name = f0(l.k) + l.type; if (!q || !(q.settle > 0)) return { name, why: '沒有可用報價，權利金為模型估計' }; const mid = (q.bid + q.ask) / 2; return { name, why: q.bid > 0 && q.ask > 0 && q.ask - q.bid > Math.max(5, mid * .25) ? `買賣價差 ${f0(q.ask - q.bid, 1)} 點偏大` : !(q.vol > 0) ? '最近一個交易時段沒有成交' : '' }; });
+      const res = Review.evaluate({ ...c, F: R.F, sd: sd1(R), g: greeksFor(c.legs), days: daysLeft(R.c.expiry), view: v, liq });
+      const ic = { ok: '✓', warn: '!', bad: '✕', info: 'i' };
+      h += `<div class="rv">${res.items.map(x => `<div class="rvi ${x.lv}"><span>${ic[x.lv]}</span><div><b>${x.t}</b><small>${x.d}</small></div></div>`).join('')}</div>`;
+      const zs = [-10, -5, -3, 0, 3, 5, 10].map(z => { const p = c.pnl(R.F * (1 + z / 100)); return { z, p }; }), mx = Math.max(...zs.map(x => Math.abs(x.p)), 1);
+      h += `<h4 class="subh">壓力測試：到期結算損益</h4><div class="stress">${zs.map(x => `<div><div class="sb"><i class="${x.p >= 0 ? 'p' : 'n'}" style="height:${(Math.abs(x.p) / mx * 46).toFixed(1)}px"></i></div><b class="${cls(x.p)}">${sgnTxt(x.p * 50)}</b><small>${x.z > 0 ? '+' : ''}${x.z}%</small></div>`).join('')}</div><p class="note" style="padding:0">以遠期價 ${f0(R.F)} 為基準的到期損益（元），未含手續費與稅。到期前的帳面損益和追繳可能更早發生。${c.maxL < Math.min(...zs.map(x => x.p)) - 1 ? '<b>注意：最大虧損發生在更遠的位置，不在圖上的範圍內。</b>' : ''}</p>`;
+    }
+    let rows = '';
+    if (c) { S.cmp.cur = S.legs.map(l => ({ ...l })); rows += cmpRow('目前組合', '', S.cmp.cur, 'cur'); const w = addWings(S.legs); if (w) { S.cmp.wing = w; rows += cmpRow('加上保護腳', '虧損變有限', w, 'wing'); } }
+    (Review.STRUCT[v.dir] || []).forEach(([n, d, st], i) => { const ls = structLegs(st, v); if (ls) { S.cmp['s' + i] = ls; rows += cmpRow(n, d, ls, 's' + i); } });
+    if (rows) h += `<h4 class="subh">可比較的結構${v.dir ? `（看法：${Review.DIRS[v.dir]}）` : ''}</h4><div class="table-wrap"><table class="cmp"><thead><tr><th>組合</th><th>權利金</th><th>最多賺</th><th>最多賠</th><th>市場勝率</th><th>保證金(元)</th></tr></thead><tbody>${rows}</tbody></table></div><p class="note" style="padding:0">單位為點。列出的是這類看法常見的結構，履約價依你的目標價與市場 1σ 距離，從有報價的履約價中選取；有填可承受虧損時會嘗試縮小到範圍內，僅供比較，不是推薦。</p>`;
+    $('review').innerHTML = h + '<p class="note" style="padding:0">以上依你填的條件與目前價格計算，不了解你的資金、部位與經驗，不是投資建議。</p>';
+  }
+  Object.entries(Review.DIRS).forEach(([k, n]) => $('vDir').insertAdjacentHTML('beforeend', `<option value="${k}">${n}</option>`));
+  const saveView = () => { try { localStorage.setItem('txoView2', JSON.stringify({ t: $('ideaText').value, d: $('vDir').value, i: $('vIv').value, lo: $('vLo').value, hi: $('vHi').value, l: $('vLoss').value })); } catch (_) { } };
+  try { const s = JSON.parse(localStorage.getItem('txoView2') || 'null'); if (s) { $('ideaText').value = s.t; $('vDir').value = s.d; $('vIv').value = s.i; $('vLo').value = s.lo; $('vHi').value = s.hi; $('vLoss').value = s.l; } } catch (_) { }
+  function readIdea() {
+    const p = Review.parse($('ideaText').value);
+    $('vDir').value = p.dir; $('vIv').value = p.iv; $('vLoss').value = p.loss || ''; $('vLo').value = p.targets[0] || ''; $('vHi').value = p.targets[1] || '';
+    const got = [p.dir && '方向：' + Review.DIRS[p.dir], p.targets.length && '點位：' + p.targets.map(x => f0(x)).join('～'), p.iv && '波動率' + (p.iv === 'up' ? '上升' : '下降'), p.loss && `最多賠 ${f0(p.loss)} 元`].filter(Boolean);
+    $('ideaMsg').textContent = (got.length ? '我理解為　' + got.join('、') + '。' : '') + p.notes.join('；') + (got.length ? ' 不對的話直接改下面的欄位。' : ''); $('ideaMsg').className = 'note' + (p.notes.length ? ' warn' : '');
+    saveView(); if (S.R) renderBuilder();
+  }
+  $('ideaGo').addEventListener('click', readIdea);
+  $('ideaText').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) readIdea(); });
+  ['vDir', 'vIv', 'vLo', 'vHi', 'vLoss'].forEach(id => $(id).addEventListener('change', () => { saveView(); if (S.R) renderBuilder(); }));
+  $('review').addEventListener('click', e => { const b = e.target.closest('[data-load]'); if (!b || !S.cmp[b.dataset.load]) return; S.legs = S.cmp[b.dataset.load].map(l => ({ ...l })); renderBuilder(); });
+
   // 保證金與 Greeks 區塊（自訂策略試算）
   function builderRisk(legs, credit) {
     const R = S.R, m = marginFor(legs), g = greeksFor(legs);

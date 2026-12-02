@@ -12,7 +12,7 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon.svg">
 <title>台指選擇權 履約價勝率分析</title>
-<link rel="stylesheet" href="style.css?v=20">
+<link rel="stylesheet" href="style.css?v=24">
 </head>
 <body>
 <header class="appbar">
@@ -30,7 +30,7 @@
 <div id="liveBar" class="livebar"></div>
 
 <nav class="tabs" id="tabs">
-  <button data-tab="ov" class="on">總覽</button><button data-tab="chain">T字報價</button><button data-tab="strat">策略</button><button data-tab="tech">技術</button><button data-tab="chip">籌碼</button>
+  <button data-tab="ov" class="on">總覽</button><button data-tab="chain">T字報價</button><button data-tab="strat">策略</button><button data-tab="tech">技術</button><button data-tab="chip">籌碼</button><button data-tab="learn">科普</button>
 </nav>
 
 <main>
@@ -86,9 +86,23 @@
     <div id="strategies" class="strategies"></div>
     <div class="card" id="builder">
       <div class="card-h"><h2>自訂策略試算</h2><div class="seg sm" id="presetSeg"><button data-p="bullput">牛市賣權價差</button><button data-p="bearcall">熊市買權價差</button><button data-p="condor">鐵兀鷹</button><button data-p="strangle">賣勒式</button><button data-p="clear">清除</button></div></div>
+      <div class="idea">
+        <label for="ideaText">你的想法（一句話）</label>
+        <div class="idea-in"><input id="ideaText" type="text" maxlength="120" placeholder="例：我覺得不會跌破 40000，最多賠 2 萬"><button id="ideaGo" class="btn">解讀</button></div>
+        <p id="ideaMsg" class="note" style="padding:0"></p>
+        <div class="ctlrow idea-f">
+          <div class="ctl"><label for="vDir">方向</label><select id="vDir"><option value="">未設定</option></select></div>
+          <div class="ctl"><label for="vLo">目標／區間下緣</label><input id="vLo" type="number" inputmode="numeric" placeholder="選填"></div>
+          <div class="ctl"><label for="vHi">區間上緣</label><input id="vHi" type="number" inputmode="numeric" placeholder="選填"></div>
+          <div class="ctl"><label for="vIv">波動率</label><select id="vIv"><option value="">沒意見</option><option value="up">會上升</option><option value="down">會下降</option></select></div>
+          <div class="ctl"><label for="vLoss">最多能賠（元）</label><input id="vLoss" type="number" min="0" step="1000" inputmode="numeric" placeholder="選填"></div>
+        </div>
+      </div>
       <div id="legs" class="legs"></div>
+
       <button class="link" id="addLeg">＋ 新增一隻腳</button>
       <div class="bgrid"><div id="bPayoff"></div><div id="bStats"></div></div>
+      <div id="review"></div>
     </div>
     <div class="card"><div class="card-h"><h2>到期價格機率分布</h2><div class="legend"><i class="lg model"></i>技術模型 <i class="lg mkt"></i>市場隱含</div></div><canvas id="chartDist" height="250"></canvas></div>
     <div class="card"><div class="card-h"><h2>操作建議</h2></div><div id="anaStrat" class="prose"></div></div>
@@ -120,17 +134,22 @@
     </div>
     <div id="anaChip" class="analysis"></div>
   </div>
+
+  <!-- 科普 -->
+  <div class="pane" data-pane="learn" id="learn"></div>
 </main>
 
 <nav class="bottomnav" id="bottomNav">
-  <button data-tab="ov" class="on"><i>◎</i>總覽</button><button data-tab="chain"><i>▦</i>T字</button><button data-tab="strat"><i>★</i>策略</button><button data-tab="tech"><i>📈</i>技術</button><button data-tab="chip"><i>◔</i>籌碼</button>
+  <button data-tab="ov" class="on"><i>◎</i>總覽</button><button data-tab="chain"><i>▦</i>T字</button><button data-tab="strat"><i>★</i>策略</button><button data-tab="tech"><i>📈</i>技術</button><button data-tab="chip"><i>◔</i>籌碼</button><button data-tab="learn"><i>📖</i>科普</button>
 </nav>
 
 <div id="loading" class="loading"><div class="spinner"></div><p>正在讀取期交所最新資料…</p></div>
 <div id="tooltip" class="tooltip"></div>
 
-<script src="model.js?v=20"></script>
-<script src="charts.js?v=20"></script>
-<script src="app.js?v=20"></script>
+<script src="model.js?v=24"></script>
+<script src="charts.js?v=24"></script>
+<script src="review.js?v=24"></script>
+<script src="learn.js?v=24"></script>
+<script src="app.js?v=24"></script>
 </body>
 </html>
