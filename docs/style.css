@@ -301,3 +301,9 @@ canvas{width:100%;display:block}
 .qtag{display:inline-block;margin-left:6px;font-size:11px;padding:1px 8px;border-radius:999px;background:var(--card2);color:var(--muted);vertical-align:middle}
 .qtag.live{background:rgba(31,191,117,.15);color:var(--down)}
 .qnote{grid-column:1/-1;font-size:11.5px;color:var(--muted);margin-top:-6px}
+.iconbtn.live{color:var(--muted)} .iconbtn.live.on{color:#111;background:var(--gold);border-color:var(--gold)}
+.livebar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12px;padding:6px 20px;max-width:1600px;margin:0 auto;color:var(--gold)}
+.livebar:empty{display:none}
+.livebar b{color:var(--text)}
+td.lv::after{content:"";position:absolute;top:4px;right:3px;width:5px;height:5px;border-radius:50%;background:var(--down)}
+.kv.ns{grid-column:span 2} .kv.ns b{font-weight:700}

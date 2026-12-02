@@ -46,11 +46,32 @@ function Get-LiveQuotes {
     } finally { $wc.Dispose() }
 }
 
+# 期交所 MIS 盤中 TXO 報價（指定契約全部履約價），本機個人使用，每契約快取 10 秒
+$script:LiveOpt = @{}
+function Get-LiveOptions([string]$Code) {
+    if ($Code -notmatch '^\d{6}([WF]\d)?$') { return '{"error":"bad contract"}' }
+    $c = $script:LiveOpt[$Code]
+    if ($c -and ((Get-Date) - $c.t).TotalSeconds -lt 10) { return $c.txt }
+    $body = '{"MarketType":"0","SymbolType":"O","KindID":"1","CID":"TXO","ExpireMonth":"' + $Code + '","RowSize":"全部","PageNo":"","SortColumn":"","AscDesc":"A"}'
+    $wc = New-Object System.Net.WebClient
+    try {
+        $wc.Headers.Add('User-Agent', 'Mozilla/5.0 TXO-Analyzer'); $wc.Headers.Add('Content-Type', 'application/json')
+        $txt = $script:Utf8.GetString($wc.UploadData('https://mis.taifex.com.tw/futures/api/getQuoteList', 'POST', $script:Utf8.GetBytes($body)))
+        if ($txt -notmatch '"QuoteList"') { throw '回應格式不符' }
+        $script:LiveOpt[$Code] = @{ t = Get-Date; txt = $txt }
+        return $txt
+    } catch {
+        Write-Log "盤中選擇權報價失敗 $Code : $($_.Exception.Message)"
+        if ($c) { return $c.txt }
+        return '{"error":"live unavailable"}'
+    } finally { $wc.Dispose() }
+}
+
 function Read-Text([string]$f) { return [System.IO.File]::ReadAllText($f, $script:Utf8) }
 function Save-Text([string]$f, [string]$t) { [System.IO.File]::WriteAllText($f, $t, $script:Utf8) }
 
 # OpenAPI 文字（UTF-8），檔案快取 N 分鐘；失敗時退回舊快取
-function Get-CachedText([string]$Name, [string]$Url, [int]$MaxAgeMin = 20, [switch]$Force, [string]$Expect = '^\s*\[') {
+function Get-CachedText([string]$Name, [string]$Url, [int]$MaxAgeMin = 20, [switch]$Force, [string]$Expect = '^\s*(\[|[^<\s][^\r\n]*,)') {   # JSON 陣列或 CSV（擋掉 HTML 阻擋頁）
     $f = Join-Path $script:CacheDir "$Name.txt"
     if (-not $Force -and (Test-Path $f) -and ((Get-Date) - (Get-Item $f).LastWriteTime).TotalMinutes -lt $MaxAgeMin) { return Read-Text $f }
     # 期交所 OpenAPI 連續快速請求時會回傳阻擋頁（約 1.8KB 的 HTML），因此驗證內容並重試
@@ -136,6 +157,24 @@ function Filter-JsonLines([string]$Text, [string[]]$MustContain) {
     return '[' + ($keep -join ',') + ']'
 }
 
+# 期交所 OpenAPI 回應正規化：JSON（每列一筆）直接過濾；CSV 則依欄位順序對應到 JSON 欄位名（CSV 欄位順序與 JSON 相同）
+function Normalize-Dataset([string]$Text, [string[]]$Keys, [string[]]$JsonMust, [scriptblock]$CsvKeep) {
+    if (-not $Text) { return '[]' }
+    $t = $Text.TrimStart([char]0xFEFF).TrimStart()
+    if ($t.StartsWith('[')) { return Filter-JsonLines $t $JsonMust }
+    $out = New-Object System.Collections.Generic.List[string]
+    $lines = $t -split "`r?`n"
+    for ($i = 1; $i -lt $lines.Count; $i++) {
+        $line = $lines[$i]; if (-not $line) { continue }
+        $f = $line.Split(',')
+        if ($f.Count -lt [Math]::Min($Keys.Count, 5)) { continue }
+        if ($CsvKeep -and -not (& $CsvKeep $f)) { continue }
+        $parts = for ($j = 0; $j -lt $Keys.Count; $j++) { $v = if ($j -lt $f.Count) { $f[$j].Trim() } else { '' }; '"' + $Keys[$j] + '":' + (To-JsonString $v) }
+        $out.Add('{' + ($parts -join ',') + '}')
+    }
+    return '[' + ($out -join ',') + ']'
+}
+
 function To-JsonString([string]$s) {
     if ($null -eq $s) { $s = '' }
     return '"' + $s.Replace('\', '\\').Replace('"', '\"').Replace("`r", '').Replace("`n", '\n').Replace("`t", '\t') + '"'
@@ -147,8 +186,10 @@ function Build-Market([switch]$Force) {
     Write-Log '組合市場資料...'
     $api = 'https://openapi.taifex.com.tw/v1/'
 
+    # 期交所 OpenAPI 同一端點有時回 JSON、有時回 CSV（2026/12/02 起多數改為 CSV），一律經 Normalize-Dataset 轉成同一種 JSON
+    $kFut = 'Date','Contract','ContractMonth(Week)','Open','High','Low','Last','Change','%','Volume','SettlementPrice','OpenInterest','BestBid','BestAsk','HistoricalHigh','HistoricalLow','TradingHalt','TradingSession','Volume(ExecutionsAmongSpreadOrderAndSingleOrderOnly)'
     $futDayTxt = Get-CachedText 'DailyMarketReportFut' ($api + 'DailyMarketReportFut') 20 -Force:$Force
-    $futDay = Filter-JsonLines $futDayTxt @('"Contract":"TX"')
+    $futDay = Normalize-Dataset $futDayTxt $kFut @('"Contract":"TX"') { param($f) $f[1] -eq 'TX' }
 
     $m0 = (Get-TwNow).Date.AddDays(1 - (Get-TwNow).Day)
     $futParts = @()
@@ -157,18 +198,26 @@ function Build-Market([switch]$Force) {
     $futParts[$futParts.Count - 1] = Get-FutMonth $m0       # 重新讀取（含剛補進的資料）
     $futCsv = ($futParts | Where-Object { $_ }) -join "`n"
 
+    $kOpt = 'Date','Contract','ContractMonth(Week)','StrikePrice','CallPut','Open','High','Low','Close','Volume','SettlementPrice','OpenInterest','BestBid','BestAsk','HistoricalHigh','HistoricalLow','TradingHalt','TradingSession'
     $optTxt = Get-CachedText 'DailyMarketReportOpt' ($api + 'DailyMarketReportOpt') 20 -Force:$Force
-    $opt = Filter-JsonLines $optTxt @('"Contract":"TXO"', '"TradingSession":"一般"')
+    $opt = Normalize-Dataset $optTxt $kOpt @('"Contract":"TXO"', '"TradingSession":"一般"') { param($f) $f[1] -eq 'TXO' -and $f[17] -eq '一般' }
     # 移除網頁用不到的欄位，縮小手機下載量（約 -40%）
     $opt = [regex]::Replace($opt, '"(Open|High|Low|HistoricalHigh|HistoricalLow|TradingHalt)":"[^"]*",', '')
-    $deltaTxt = Get-CachedText 'DailyOptionsDelta' ($api + 'DailyOptionsDelta') 20 -Force:$Force -Expect '(?m)^TXO,'
-    $delta = (($deltaTxt -split "`r?`n") | Where-Object { $_ -like 'TXO,*' }) -join "`n"
+    # Delta：網頁使用 CSV 列「TXO,買賣權,到期月份,履約價,Delta,到期日」；若 API 回 JSON 則轉成此格式
+    $deltaTxt = Get-CachedText 'DailyOptionsDelta' ($api + 'DailyOptionsDelta') 20 -Force:$Force -Expect '(?m)(^TXO,|"Contract":"TXO")'
+    if ($deltaTxt.TrimStart().StartsWith('[')) {
+        $dj = Filter-JsonLines $deltaTxt @('"Contract":"TXO"')
+        $delta = (($dj | ConvertFrom-Json) | ForEach-Object { 'TXO,{0},{1},{2},{3},{4}' -f $_.CallPut, $_.'ContractMonth(Week)', $_.StrikePrice, $_.Delta, $_.ContractSettlementDay }) -join "`n"
+    } else {
+        $delta = (($deltaTxt -split "`r?`n") | Where-Object { $_ -like 'TXO,*' }) -join "`n"
+    }
 
-    $pcr      = Ensure-Array (Get-CachedText 'PutCallRatio' ($api + 'PutCallRatio') 20 -Force:$Force)
-    $instFut  = Filter-JsonLines (Get-CachedText 'InstFut' ($api + 'MarketDataOfMajorInstitutionalTradersDetailsOfFuturesContractsBytheDate') 20 -Force:$Force) @('"ContractCode":"臺股期貨"')
-    $instOpt  = Filter-JsonLines (Get-CachedText 'InstOpt' ($api + 'MarketDataOfMajorInstitutionalTradersDetailsOfCallsAndPutsBytheDate') 20 -Force:$Force) @('"ContractCode":"臺指選擇權"')
-    $largeFut = Filter-JsonLines (Get-CachedText 'LargeFut' ($api + 'OpenInterestOfLargeTradersFutures') 20 -Force:$Force) @('"Contract":"TX"')
-    $largeOpt = Filter-JsonLines (Get-CachedText 'LargeOpt' ($api + 'OpenInterestOfLargeTradersOptions') 20 -Force:$Force) @('"Contract":"TXO"')
+    $kInst = 'TradingVolume(Long)','TradingValue(Long)(Thousands)','TradingVolume(Short)','TradingValue(Short)(Thousands)','TradingVolume(Net)','TradingValue(Net)(Thousands)','OpenInterest(Long)','ContractValueofOpenInterest(Long)(Thousands)','OpenInterest(Short)','ContractValueofOpenInterest(Short)(Thousands)','OpenInterest(Net)','ContractValueofOpenInterest(Net)(Thousands)'
+    $pcr      = Normalize-Dataset (Get-CachedText 'PutCallRatio' ($api + 'PutCallRatio') 20 -Force:$Force) @('Date','PutVolume','CallVolume','PutCallVolumeRatio%','PutOI','CallOI','PutCallOIRatio%') @('"Date"') { param($f) $f[0] -match '^\d{8}$' }
+    $instFut  = Normalize-Dataset (Get-CachedText 'InstFut' ($api + 'MarketDataOfMajorInstitutionalTradersDetailsOfFuturesContractsBytheDate') 20 -Force:$Force) (@('Date','ContractCode','Item') + $kInst) @('"ContractCode":"臺股期貨"') { param($f) $f[1] -eq '臺股期貨' }
+    $instOpt  = Normalize-Dataset (Get-CachedText 'InstOpt' ($api + 'MarketDataOfMajorInstitutionalTradersDetailsOfCallsAndPutsBytheDate') 20 -Force:$Force) (@('Date','ContractCode','CallPut','Item') + $kInst) @('"ContractCode":"臺指選擇權"') { param($f) $f[1] -eq '臺指選擇權' }
+    $largeFut = Normalize-Dataset (Get-CachedText 'LargeFut' ($api + 'OpenInterestOfLargeTradersFutures') 20 -Force:$Force) @('Date','Contract','ContractName','SettlementMonth','TypeOfTraders','Top5Buy','Top5Sell','Top10Buy','Top10Sell','OIOfMarket') @('"Contract":"TX"') { param($f) $f[1] -eq 'TX' }
+    $largeOpt = Normalize-Dataset (Get-CachedText 'LargeOpt' ($api + 'OpenInterestOfLargeTradersOptions') 20 -Force:$Force) @('Date','Contract','ContractName','CallPut','SettlementMonth','TypeOfTraders','Top5Buy','Top5Sell','Top10Buy','Top10Sell','OIOfMarket') @('"Contract":"TXO"') { param($f) $f[1] -eq 'TXO' }
     $twse     = Ensure-Array (Get-CachedText 'TwseIndex' 'https://openapi.twse.com.tw/v1/indicesReport/MI_5MINS_HIST' 20 -Force:$Force)
     # 證交所每日收盤行情：加權指數收盤與官方漲跌（TXO 結算標的）
     $taiexDay = Filter-JsonLines (Get-CachedText 'TwseMiIndex' 'https://openapi.twse.com.tw/v1/exchangeReport/MI_INDEX' 20 -Force:$Force) @('"指數":"發行量加權股價指數"')

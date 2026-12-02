@@ -324,16 +324,17 @@ const M = (() => {
   // ---------- 到期價格機率分布（技術模型） ----------
   // 混合：常態(漂移=技術分數) 55% + 歷史波動標準化報酬(Filtered Historical Simulation, 含肥尾/偏態) 45%
   function buildDistribution({ F, n, sigD, score, ind }) {
-    const s = sigD * Math.sqrt(n);
+    const s = sigD * Math.sqrt(n);              // n 可為小數（盤中剩餘不足一天）
+    const nI = Math.max(1, Math.round(n));      // 歷史報酬視窗需整數天
     const drift = score * 0.35 * s * Math.min(1, Math.sqrt(20 / Math.max(n, 1)));
     const G = 801, x0 = -8 * s, dx = 16 * s / (G - 1);
     const xs = Array.from({ length: G }, (_, j) => x0 + j * dx);
     const pN = xs.map(x => Math.exp(-0.5 * ((x - (drift - s * s / 2)) / s) ** 2));
     // 歷史 n 日報酬，以當時 HV20 標準化
     const C = ind.AC, z = [];
-    for (let t = 21; t + n < C.length; t++) {
+    for (let t = 21; t + nI < C.length; t++) {
       const hv = ind.hvAt(t, 20);
-      if (hv > 0) z.push(Math.log(C[t + n] / C[t]) / (hv * Math.sqrt(n)));
+      if (hv > 0) z.push(Math.log(C[t + nI] / C[t]) / (hv * Math.sqrt(nI)));
     }
     let pE = new Array(G).fill(0);
     if (z.length > 30) {

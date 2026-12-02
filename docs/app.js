@@ -8,12 +8,13 @@
   const cls = v => v > 0 ? 'up' : v < 0 ? 'down' : 'flat';
   const S = { raw: null, bars: null, ind: null, opts: null, ch: null, ts: null, sw: null, code: null, R: null, tab: 'ov', indMode: 'macd' };
   const weekday = s => '日一二三四五六'[M.toDate(s).getDay()];
+  const nTxt = n => Number.isInteger(n) ? String(n) : n.toFixed(2);   // 剩餘交易日（盤中為小數）
 
   // ---------- 資料來源：① 本機 API ② 雲端 data/market.json ③ 離線快照 ----------
-  async function fetchMarket(refresh) {
+  async function fetchMarket(refresh, apiOnly) {
     const errs = [];
     if (location.protocol.startsWith('http')) {
-      for (const url of ['api/market' + (refresh ? '?refresh=1' : ''), 'data/market.json?t=' + Date.now()]) {
+      for (const url of ['api/market' + (refresh ? '?refresh=1' : ''), ...(apiOnly ? [] : ['data/market.json?t=' + Date.now()])]) {
         try {
           const r = await fetch(url, { cache: 'no-store' });
           if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -22,6 +23,7 @@
         } catch (e) { errs.push(url.split('?')[0] + '：' + e.message); }
       }
     }
+    if (apiOnly) return null;   // 已用快照顯示，沒有即時 API（雲端版）就維持快照
     if (!window.MARKET_DATA) await new Promise(res => { const s = document.createElement('script'); s.src = 'data/market.js?t=' + Date.now(); s.onload = s.onerror = res; document.head.appendChild(s); });
     if (window.MARKET_DATA) { S.source = '離線快照'; return window.MARKET_DATA; }
     const hint = location.protocol === 'file:'
@@ -30,11 +32,29 @@
     throw new Error(hint + '<br><small>' + errs.join('；') + '</small>');
   }
 
+  // 載入流程：① 先用快照 data/market.json 立即顯示（不必等待）② 再向本機即時 API 取最新資料，取得後無縫替換
   async function load(refresh) {
-    $('loading').classList.remove('hide');
     document.querySelectorAll('.card.err').forEach(e => e.remove());
+    let painted = false;
+    if (!refresh && location.protocol.startsWith('http')) {
+      try {
+        const r = await fetch('data/market.json?t=' + Date.now(), { cache: 'no-store' });
+        if (r.ok) { const j = await r.json(); if (j && j.opt) { S.source = location.hostname === 'localhost' ? '快照' : '雲端'; apply(j); painted = true; } }
+      } catch (_) { /* 沒有快照就走一般流程 */ }
+    }
+    if (!painted) $('loading').classList.remove('hide');
+    else if (location.hostname === 'localhost') $('dataDate').textContent = S.pillText + '・更新中…';
     try {
-      S.raw = await fetchMarket(refresh);
+      const raw = await fetchMarket(refresh, painted);
+      if (raw) apply(raw);
+    } catch (e) {
+      if (painted) $('dataDate').textContent = S.pillText;
+      else { console.error(e); document.querySelector('main').insertAdjacentHTML('afterbegin', `<div class="card err"><b>資料載入失敗</b><br>${e.message}</div>`); }
+    } finally { $('loading').classList.add('hide'); }
+  }
+  function apply(raw) {
+    try {
+      S.raw = raw;
       S.holCount = (S.raw.holidays || []).length;
       M.addHolidays(S.raw.holidays);   // 證交所官方休市日（須在計算到期日/交易日前載入）
       S.opts = M.parseOptions(S.raw.opt, S.raw.deltaCsv);
@@ -55,11 +75,12 @@
       if (!S.code || !S.opts.list.some(c => c.code === S.code)) S.code = S.opts.list[0].code;
       renderChips();
       if (S.opts.guessed) setNote('⚠ 本次未取得期交所官方到期日/Delta，到期日依契約代碼推算（週三/週五/第三個週三，遇休市順延），Delta 以模型計算。', true);
+      if (S.source === "即時" && S.liveMode === undefined) S.liveMode = true;   // 本機版預設開啟盤中即時重算
       render(); pollLive();
     } catch (e) {
       console.error(e);
       document.querySelector('main').insertAdjacentHTML('afterbegin', `<div class="card err"><b>資料載入失敗</b><br>${e.message}</div>`);
-    } finally { $('loading').classList.add('hide'); }
+    }
   }
   const setNote = (t, warn) => { $('expiryNote').innerHTML = t || ''; $('expiryNote').className = 'note' + (warn ? ' warn' : ''); };
 
@@ -77,14 +98,14 @@
   }
   $('expChips').addEventListener('click', e => {
     const b = e.target.closest('.echip'); if (!b) return;
-    S.code = b.dataset.code; setNote(''); renderChips(); render();
+    S.code = b.dataset.code; setNote(''); renderChips(); render(); if (S.liveMode) pollLive();
   });
   $('expiryInput').addEventListener('change', () => {
     const v = $('expiryInput').value, list = S.opts.list; if (!v) return;
     let c = list.find(x => x.expiry >= v), note = '';
     if (!c) { c = list[list.length - 1]; note = `查無 ${v} 之後的契約，改用最遠的 ${c.expiry}（${c.code}）。`; }
     else if (c.expiry !== v) note = `${v.slice(5).replace('-', '/')}（週${weekday(v)}）不是 TXO 到期日，已採用之後最近的契約：${c.expiry.slice(5).replace('-', '/')}（週${weekday(c.expiry)}）${c.kind} ${c.code}。`;
-    S.code = c.code; setNote(note, !!note); renderChips(); render();
+    S.code = c.code; setNote(note, !!note); renderChips(); render(); if (S.liveMode) pollLive();
   });
 
   // ---------- 主計算 ----------
@@ -92,8 +113,10 @@
     const c = S.opts.list.find(x => x.code === S.code) || S.opts.list[0];
     const bars = S.bars, ind = S.ind, L = bars.length - 1;
     const dataDate = S.opts.dataDate || bars[L].date;
-    const n = Math.max(1, M.tradingDaysBetween(dataDate, c.expiry)), T = n / 252;
-    const strikes = c.strikes;
+    // 盤中即時模式（本機版）：權利金改用即時委買賣中價、剩餘時間扣掉今天已過的盤中時間
+    const live = liveActive(c);
+    const n = live ? liveDays(c.expiry) : Math.max(1, M.tradingDaysBetween(dataDate, c.expiry)), T = n / 252;
+    const strikes = live ? S.liveStr.strikes : c.strikes;
     let F = M.impliedForward(strikes); if (!(F > 0)) F = bars[L].c;
     const sm = M.smile(strikes, F, T);
     const hvA = ind.hv20[L] * Math.sqrt(252), hv60A = ind.hvAt(L, 60) * Math.sqrt(252), pkA = ind.parkVol(L, 20) * Math.sqrt(252);
@@ -101,7 +124,7 @@
     // 波動率＝ATM IV 50% ＋ 校正後 HV 50%。
     // 不採用 Parkinson 高低價波動：只含日盤高低、不含夜盤跳空，回測低估實際波動約 1.8 倍。
     // HV 乘上「歷史預估誤差校正係數」cal.c（過去一年 HV 對實際 n 日波動的 RMS 誤差）。
-    const cal = hvCalib(Math.min(20, Math.max(1, n)));
+    const cal = hvCalib(Math.min(20, Math.max(1, Math.round(n))));
     const hvCal = hvUse * cal.c;
     const ws = [[sm.atm, 0.5], [hvCal, 0.5]].filter(x => x[0] > 0);
     const sigA = ws.reduce((s, x) => s + x[0] * x[1], 0) / ws.reduce((s, x) => s + x[1], 0);
@@ -159,13 +182,13 @@
     const res = S.sw.hi.filter(x => x.p > last).sort((a, b) => a.p - b.p).slice(0, 2);
     const sup = S.sw.lo.filter(x => x.p < last).sort((a, b) => b.p - a.p).slice(0, 2);
     const basisAdj = F - bars[L].c;   // 選定契約遠期價 − 近月期貨價
-    return { c, n, T, F, sm, hvA, hv60A, pkA, sigA, cal, hvUse, hvCal, dist, rows, callWall, putWall, maxPain, def, target, spC, scC, spEVok: spP.evOk, scEVok: scP.evOk, ic, res, sup, basisAdj, dataDate, mkt };
+    return { c, n, T, F, live, sm, hvA, hv60A, pkA, sigA, cal, hvUse, hvCal, dist, rows, callWall, putWall, maxPain, def, target, spC, scC, spEVok: spP.evOk, scEVok: scP.evOk, ic, res, sup, basisAdj, dataDate, mkt };
   }
 
   function render() {
     if (!S.bars) return;
     S.R = compute();
-    renderQuote(); renderOverview(); renderChain(); renderStrat(); renderTech(); renderChip(); renderMethod();
+    renderQuote(); renderLiveBar(); renderOverview(); renderChain(); renderStrat(); renderTech(); renderChip(); renderMethod();
     drawActive(); requestAnimationFrame(() => requestAnimationFrame(drawActive));
     updateURL();
   }
@@ -213,7 +236,7 @@
   // ---------- 報價 ----------
   // 報價區：主數字為「加權指數」（TXO 結算標的）；台指期為輔助。本機版盤中會以期交所 MIS 即時報價覆蓋
   function renderQuote() {
-    const b = S.bars, L = b.length - 1, q = b[L], tx = S.ch.taiex, lv = S.live;
+    const b = S.bars, L = b.length - 1, q = b[L], tx = S.ch.taiex, lv = S.live; let ns = null;
     const closes = b.slice(-40).map(x => x.c);
     const ix = lv && lv.spot ? lv.spot : tx ? { c: tx.c, chg: tx.chg, pct: tx.pct, o: tx.o, h: tx.h, l: tx.l } : null;
     const fu = lv && lv.fut ? lv.fut : { c: q.c, chg: q.chg, pct: q.chgPct, name: 'TX' + q.month };
@@ -227,30 +250,103 @@
         <div class="kv">開<b>${ix && ix.o ? f0(ix.o, 2) : '-'}</b></div><div class="kv">高<b class="up">${ix && ix.h ? f0(ix.h, 2) : '-'}</b></div><div class="kv">低<b class="down">${ix && ix.l ? f0(ix.l, 2) : '-'}</b></div>
         <div class="kv">台指期 ${fu.name}<b class="${cls(fu.chg)}">${f0(fu.c)}</b></div><div class="kv">期貨漲跌<b class="${cls(fu.chg)}">${sgnTxt(fu.chg)}（${sgnTxt(fu.pct, 2)}%）</b></div><div class="kv">基差<b class="${cls(ix ? fu.c - ix.c : 0)}">${ix ? sgnTxt(fu.c - ix.c) : '-'}</b></div>
         <div class="kv">期貨量<b>${f0(lv && lv.fut ? lv.fut.v : q.v)}</b></div><div class="kv">期貨未平倉<b>${f0(q.oi)}</b></div><div class="kv">期貨結算<b>${f0(q.st)}</b></div>
+        ${!lv && (ns = nightSession()) ? `<div class="kv ns">夜盤 ${ns.date.slice(5).replace('-', '/')} 05:00<b class="${cls(ns.chg)}">${f0(ns.c)}（${sgnTxt(ns.chg)}、${sgnTxt(ns.pct, 2)}%）</b></div>` : ''}
       </div>
       <div>${Charts.sparkline(closes, q.c >= closes[0])}<div class="muted" style="text-align:right">近月期 40 日</div></div>
       <div class="qnote">${lv ? '盤中即時報價來自期交所行情資訊網（本機版個人使用）。勝率與權利金仍以前一交易日收盤的選擇權結算價計算，收盤後更新。' : '收盤資料（證交所、期交所每日官方收盤），每個交易日 15:10 起自動更新，非盤中即時。'}</div>`;
   }
 
   // ---------- 本機版盤中即時報價（期交所 MIS，經本機 server.ps1；雲端版無此 API 時自動停用） ----------
-  async function pollLive() {
+  const twNow = () => new Date(Date.now() + (new Date().getTimezoneOffset() + 480) * 60000);
+  const hms = t => { t = String(t || '').padStart(6, '0'); return t.slice(0, 2) + ':' + t.slice(2, 4) + ':' + t.slice(4, 6); };
+  // 目前是否為 TXO 交易時段：一般 08:45–13:45；盤後 15:00–次日 05:00
+  function inSession() {
+    const t = twNow(), d = new Date(t.getFullYear(), t.getMonth(), t.getDate()), m = t.getHours() * 60 + t.getMinutes();
+    const y = new Date(d); y.setDate(y.getDate() - 1);
+    if (M.isTradingDay(d) && m >= 525 && m <= 825) return 'day';
+    if ((M.isTradingDay(d) && m >= 900) || (m < 300 && M.isTradingDay(y))) return 'night';
+    return null;
+  }
+  // 盤中剩餘交易日：今天剩餘比例（至結算平均時段中點 13:15）＋ 今天之後到到期日的交易日數
+  function liveDays(expiry) {
+    const t = twNow(), d = new Date(t.getFullYear(), t.getMonth(), t.getDate()), m = t.getHours() * 60 + t.getMinutes(), today = M.fmtDate(d);
+    const f = M.isTradingDay(d) ? M.clamp((795 - Math.max(m, 525)) / (795 - 525), 0, 1) : 0;
+    const n = expiry === today ? f : f + M.tradingDaysBetween(today, expiry);
+    return Math.max(0.02, n);
+  }
+  function liveActive(c) { return !!(S.liveMode && S.liveStr && S.liveStr.code === c.code && S.liveStr.ok); }
+  // 由即時報價建立履約價表：權利金＝委買委賣中價（價差合理時），否則最新成交價；無報價者沿用昨日結算價並標記
+  function buildLiveStrikes(c, list) {
+    const q = new Map();
+    for (const x of list) {
+      const m = /^[A-Z0-9]{3}(\d+)([A-X])\d-O$/.exec(x.SymbolID || ''); if (!m) continue;
+      const k = +m[1], cp = m[2] <= 'L' ? 'C' : 'P', bid = M.num(x.CBestBidPrice), ask = M.num(x.CBestAskPrice), last = M.num(x.CLastPrice);
+      let px = NaN;
+      if (bid > 0 && ask >= bid) { const mid = (bid + ask) / 2; if (ask - bid <= Math.max(3, 0.25 * mid)) px = mid; }
+      if (!(px > 0) && last > 0 && !(bid > 0 && ask > 0)) px = last;
+      q.set(k + cp, { px, bid, ask, vol: M.num(x.CTotalVolume) || 0, t: x.CTime });
+    }
+    let nLive = 0, tMax = '';
+    const strikes = c.strikes.map(s => {
+      const o = { k: s.k };
+      for (const cp of ['C', 'P']) {
+        if (!s[cp]) continue;
+        const lq = q.get(s.k + cp), useLive = lq && lq.px > 0;
+        if (useLive) { nLive++; if ((lq.t || '') > tMax) tMax = lq.t; }
+        o[cp] = Object.assign({}, s[cp], { settle: useLive ? lq.px : s[cp].settle, live: useLive, bid: lq ? lq.bid : NaN, ask: lq ? lq.ask : NaN, vol: lq ? lq.vol : s[cp].vol, delta: NaN });
+      }
+      return o;
+    });
+    return { code: c.code, strikes, nLive, ok: nLive >= 20, time: tMax ? hms(tMax) : '' };
+  }
+  async function pollLive(force) {
     if (S.source !== '即時') return;
+    S.sess = inSession();
     try {
       const j = await (await fetch('api/live', { cache: 'no-store' })).json();
       const list = (j.RtData && j.RtData.QuoteList) || [];
       const n = v => M.num(v), sp = list.find(x => x.SymbolID === 'TXF-S');
       const fu = list.filter(x => x.SymbolID !== 'TXF-S' && /-F$/.test(x.SymbolID) && n(x.CLastPrice) > 0)[0];
-      if (!sp || !(n(sp.CLastPrice) > 0)) return;
-      const t = String(sp.CTime || '').padStart(6, '0');
-      S.live = {
-        time: t.slice(0, 2) + ':' + t.slice(2, 4) + ':' + t.slice(4, 6), date: sp.CDate,
-        spot: { c: n(sp.CLastPrice), chg: n(sp.CDiff), pct: n(sp.CDiffRate), o: n(sp.COpenPrice), h: n(sp.CHighPrice), l: n(sp.CLowPrice) },
-        fut: fu ? { c: n(fu.CLastPrice), chg: n(fu.CDiff), pct: n(fu.CDiffRate), v: n(fu.CTotalVolume), name: fu.DispCName } : null
-      };
-      renderQuote();
+      if (sp && n(sp.CLastPrice) > 0) {
+        S.live = {
+          time: hms(sp.CTime), date: sp.CDate,
+          spot: { c: n(sp.CLastPrice), chg: n(sp.CDiff), pct: n(sp.CDiffRate), o: n(sp.COpenPrice), h: n(sp.CHighPrice), l: n(sp.CLowPrice) },
+          fut: fu ? { c: n(fu.CLastPrice), chg: n(fu.CDiff), pct: n(fu.CDiffRate), v: n(fu.CTotalVolume), name: fu.DispCName } : null
+        };
+      }
+      // 即時重算：交易時段內抓選定契約的全部履約價報價
+      if (S.liveMode && (S.sess || force)) {
+        const c = S.opts.list.find(x => x.code === S.code);
+        const oj = await (await fetch('api/liveopt?c=' + encodeURIComponent(c.code), { cache: 'no-store' })).json();
+        const ol = (oj.RtData && oj.RtData.QuoteList) || [];
+        if (ol.length) S.liveStr = buildLiveStrikes(c, ol);
+        render();
+      } else renderQuote();
     } catch (_) { /* 盤中報價失敗時維持收盤資料 */ }
+    updateLiveBtn();
   }
-  setInterval(() => { if (!document.hidden) pollLive(); }, 15000);
+  function updateLiveBtn() {
+    const b = $('btnLive'); if (!b) return;
+    b.hidden = S.source !== '即時';
+    b.classList.toggle('on', !!S.liveMode);
+    b.title = S.liveMode ? '盤中即時重算：開（點擊改用昨日收盤）' : '盤中即時重算：關（點擊開啟）';
+  }
+  setInterval(() => { if (!document.hidden) pollLive(); }, 20000);
+  function renderLiveBar() {
+    const R = S.R, el = $('liveBar'); if (!el) return;
+    if (R && R.live) el.innerHTML = `⚡ <b>盤中即時重算</b>・報價時間 ${S.liveStr.time || '-'}・${S.liveStr.nLive} 檔權利金採即時委買賣中價（表中綠點）・距結算剩 <b>${nTxt(R.n)}</b> 個交易日・技術面與籌碼以 ${S.opts.dataDate.slice(5).replace('-', '/')} 收盤為準・每 20 秒更新`;
+    else if (S.source === '即時' && S.liveMode && !S.sess) el.innerHTML = `目前非交易時段，顯示 ${S.opts.dataDate.slice(5).replace('-', '/')} 收盤資料（開盤後自動切換即時重算）`;
+    else if (S.source === '即時' && S.liveMode && S.liveStr && !S.liveStr.ok) el.innerHTML = '此契約目前即時報價不足，暫以收盤資料計算';
+    else el.innerHTML = '';
+  }
+  // 期交所公布的最新「盤後（夜盤）」結果：晚於最近一般時段的近月台指期
+  function nightSession() {
+    const b = S.bars, q = b[b.length - 1];
+    const rows = (S.raw.futDay || []).filter(r => r.TradingSession === '盤後' && String(r['ContractMonth(Week)']).trim() === q.month && M.ymd(r.Date) > q.date && M.num(r.Last) > 0);
+    if (!rows.length) return null;
+    const r = rows.sort((a, c) => String(c.Date).localeCompare(String(a.Date)))[0];
+    return { date: M.ymd(r.Date), c: M.num(r.Last), chg: M.num(r.Change), pct: M.num(String(r['%']).replace('%', '')), h: M.num(r.High), l: M.num(r.Low) };
+  }
 
   // 加權指數參考值：證交所收盤（與期貨同日時）；否則以近月期貨扣除選定契約基差近似
   function indexRef(R) {
@@ -270,7 +366,7 @@
     // 到期區間
     const q = x => d.quant(x), lo = q(0.01), hi = q(0.99), P = v => ((v - lo) / (hi - lo) * 100).toFixed(2) + '%';
     const up = d.above(R.F);
-    $('rangeSub').textContent = `${R.c.expiry.slice(5)}・剩 ${R.n} 交易日`;
+    $('rangeSub').textContent = `${R.c.expiry.slice(5)}・剩 ${nTxt(R.n)} 交易日`;
     const mks = [[R.F, '#fff', '遠期 ' + f0(R.F), 'top'], [d.median, 'var(--accent)', '', 'top']];
     if (R.spC) mks.push([R.spC.k, 'var(--put)', 'SP ' + f0(R.spC.k), 'bot']);
     if (R.scC) mks.push([R.scC.k, 'var(--call)', 'SC ' + f0(R.scC.k), 'bot']);
@@ -356,6 +452,7 @@
     S.stale = behind;
     $('dataDate').textContent = S.pillText + (behind > 0 ? '・⚠ 資料延遲' : '');
     $('dataDate').classList.toggle('stale', behind > 0);
+    if (R.live) add('ok', '盤中即時重算（本機）', `${S.liveStr.nLive} 檔權利金採期交所即時委買賣中價（${S.liveStr.time}），遠期價、IV、勝率皆即時重算；下方平價與重現檢核即以即時報價驗證`);
     // 3. 官方漲跌核對
     const fr = (raw.futDay || []).find(r => r.TradingSession === '一般' && M.ymd(r.Date) === b[L].date && String(r['ContractMonth(Week)']).trim() === b[L].month);
     if (fr) {
@@ -398,7 +495,7 @@
     for (let i = 1; i < b.length; i++) { const g = Math.round((M.toDate(b[i].date) - M.toDate(b[i - 1].date)) / 864e5); if (g > maxGap) { maxGap = g; gapAt = b[i - 1].date + '→' + b[i].date; } }
     add(maxGap <= 14 ? 'ok' : 'warn', '期貨歷史資料完整', `${b.length} 個交易日（${b[0].date} ～ ${b[L].date}），最長休市 ${maxGap} 天（${gapAt}${maxGap > 5 ? '，春節/連假' : ''}）${maxGap <= 14 ? '，無缺漏' : '，可能缺資料'}`);
     // 休市日來源
-    add(S.holCount > 0 ? 'ok' : 'warn', '休市日（剩餘交易日計算）', S.holCount > 0 ? `已載入證交所官方休市表 ${S.holCount} 天；距到期 ${R.n} 個交易日` : '未取得證交所休市表，改用內建休市日（已含 2026/12/25 與 2027 年公告）');
+    add(S.holCount > 0 ? 'ok' : 'warn', '休市日（剩餘交易日計算）', S.holCount > 0 ? `已載入證交所官方休市表 ${S.holCount} 天；距到期 ${nTxt(R.n)} 個交易日` : '未取得證交所休市表，改用內建休市日（已含 2026/12/25 與 2027 年公告）');
     // 10. 籌碼資料
     const miss = []; if (!S.ch.foreignFut) miss.push('三大法人期貨'); if (!S.ch.foreignOpt) miss.push('三大法人選擇權'); if (!S.ch.pcr.length) miss.push('P/C 比'); if (!S.ch.largeFut) miss.push('大額交易人');
     add(miss.length ? 'warn' : 'ok', '籌碼資料齊全', miss.length ? '缺：' + miss.join('、') : '三大法人、P/C 比、大額交易人皆已取得');
@@ -436,14 +533,14 @@
       const itmC = r.k < R.F ? 'itm' : '', itmP = r.k > R.F ? 'itm' : '';
       const dTxt = (o) => isFinite(o.delta) ? o.delta.toFixed(3) + (o.dEst ? '*' : '') : '-';
       return `<tr class="${r === atmK ? 'atm' : ''}">
-        ${oiCell(C.oi, 'c', itmC)}<td class="${itmC}">${f0(r.cp, 1)}</td><td class="${itmC}">${dTxt(C)}</td>
+        ${oiCell(C.oi, 'c', itmC)}<td class="${itmC} ${C.live ? 'lv' : ''}">${f0(r.cp, 1)}</td><td class="${itmC}">${dTxt(C)}</td>
         ${winCell(r.bcW, r.bcM, tC, 'buy')}${winCell(r.scW, r.scM, tC, 'sell')}${evCell(r.scEV)}
         <td class="k">${f0(r.k)}${marks.join('')}</td>
         ${evCell(r.spEV)}${winCell(r.spW, r.spM, tP, 'sell')}${winCell(r.bpW, r.bpM, tP, 'buy')}
-        <td class="${itmP}">${dTxt(P)}</td><td class="${itmP}">${f0(r.pp, 1)}</td>${oiCell(P.oi, 'p', itmP)}
+        <td class="${itmP}">${dTxt(P)}</td><td class="${itmP} ${P.live ? 'lv' : ''}">${f0(r.pp, 1)}</td>${oiCell(P.oi, 'p', itmP)}
       </tr>`;
     }).join('');
-    S.scrolled = false;
+    if (S.chainCode !== R.c.code) { S.chainCode = R.c.code; S.scrolled = false; }   // 只在換契約時自動捲到價平，即時刷新不打斷瀏覽
   }
 
   // ---------- 策略 ----------
@@ -583,7 +680,7 @@
     return (S[key] = out);
   }
   function renderBacktest(R) {
-    const h = Math.min(20, Math.max(1, R.n)), bt = backtest(h), cal = R.cal;
+    const h = Math.min(20, Math.max(1, Math.round(R.n))), bt = backtest(h), cal = R.cal;
     $('btSub').textContent = `${bt.n} 個樣本・持有 ${h} 交易日（同選定契約）`;
     if (bt.n < 30) { $('backtest').innerHTML = '<p class="muted">樣本不足，無法回測。</p>'; return; }
     const r = (x, y) => y ? x / y : NaN, base = r(bt.up, bt.n), bu = r(bt.bullUp, bt.bull), bd = r(bt.bearDn, bt.bear);
@@ -622,8 +719,9 @@
     document.querySelectorAll(sel + ' .sec').forEach((sec, i) => {
       const h = sec.querySelector('h3'); if (h.querySelector('.tg')) return;
       h.insertAdjacentHTML('beforeend', '<span class="tg">▼</span>');
-      if (i > 0) sec.classList.add('collapsed');
-      h.addEventListener('click', () => sec.classList.toggle('collapsed'));
+      const key = h.textContent.replace('▼', '').trim(); S.openSec = S.openSec || {};
+      if (!(key in S.openSec ? S.openSec[key] : i === 0)) sec.classList.add('collapsed');
+      h.addEventListener('click', () => { sec.classList.toggle('collapsed'); S.openSec[key] = !sec.classList.contains('collapsed'); });   // 記住展開狀態，刷新不重置
     });
   }
 
@@ -654,7 +752,7 @@
     const volRegime = !(R.sm.atm > 0) ? '無法取得隱含波動率' : ivhv > 0.03 ? `IV 高於實際波動 ${pct(ivhv)}，<b>權利金偏貴，有利賣方收租</b>` : ivhv < -0.03 ? `IV 低於實際波動 ${pct(-ivhv)}，<b>權利金偏便宜，賣方風險報酬較差</b>` : 'IV 與實際波動接近，權利金定價合理';
     const sec = (t, body) => `<div class="sec"><h3>${t}</h3>${body}</div>`;
     const summary = `<p>資料日期 <b>${R.dataDate}</b>，台指期近月（${b[L].month}）收 <b>${f0(c)}</b>，<span class="${cls(b[L].chg)}">${sgnTxt(b[L].chg)} 點（${sgnTxt(b[L].chgPct, 2)}%）</span>，全月份成交量為 20 日均量的 ${vr.toFixed(2)} 倍。七大面向技術分數 <b class="${cls(ts.score)}">${sgnTxt(ts.score * 100)}</b>，判讀「<b>${lab.t}</b>」。</p>
-      <p>選定 <b>${R.c.expiry}（${R.c.kind} ${R.c.code}）</b>，買賣權平價推得遠期價 ${f0(R.F)}，剩 ${R.n} 個交易日。模型估計到期中位數 <b>${f0(d.median)}</b>（較遠期 ${sgnTxt(d.median - R.F)}），1σ 區間 <b>${f0(d.quant(0.1587))}～${f0(d.quant(0.8413))}</b>，上漲機率 ${pct(d.above(R.F))}。${volRegime}。</p>`;
+      <p>選定 <b>${R.c.expiry}（${R.c.kind} ${R.c.code}）</b>，買賣權平價推得遠期價 ${f0(R.F)}，剩 ${nTxt(R.n)} 個交易日。模型估計到期中位數 <b>${f0(d.median)}</b>（較遠期 ${sgnTxt(d.median - R.F)}），1σ 區間 <b>${f0(d.quant(0.1587))}～${f0(d.quant(0.8413))}</b>，上漲機率 ${pct(d.above(R.F))}。${volRegime}。</p>`;
     const tech = sec('① 趨勢結構', `<p>${alignTxt}。MA5 ${f0(ma('ma5'))}、MA20 ${f0(ma('ma20'))}、MA60 ${f0(ma('ma60'))}、MA120 ${f0(ma('ma120'))}。</p><p>相對 MA20 乖離 <span class="${cls(bias20)}">${sgnTxt(bias20, 2)}%</span>、MA60 乖離 <span class="${cls(bias60)}">${sgnTxt(bias60, 2)}%</span>；MA20 近 5 日${slope20 > 0 ? '<b class="up">上揚</b>' : '<b class="down">下彎</b>'} ${sgnTxt(slope20)} 點。${Math.abs(bias20) > 5 ? '乖離已大，易有回歸均線的修正。' : ''}</p>`) +
       sec('② 動能指標', `<p><b>MACD</b>：DIF ${f0(ind.dif[L], 1)}、DEA ${f0(ind.dea[L], 1)}，柱狀 ${f0(h0, 1)}（${h0 >= 0 ? '紅' : '綠'}柱${Math.abs(h0) > Math.abs(h1) ? '放大' : '收斂'}）${crossM}。${ind.dif[L] > 0 ? 'DIF 在零軸上，中期動能偏多。' : 'DIF 在零軸下，中期動能偏空。'}</p><p><b>RSI</b> ${f0(r, 1)}，${rsiTxt}。<b>KD</b> ${f0(K, 1)}/${f0(D, 1)}，${kdCross}${K > 80 ? '，高檔鈍化' : K < 20 ? '，低檔鈍化' : ''}。</p><p><b>布林</b>：上軌 ${f0(ind.bbU[L])}、下軌 ${f0(ind.bbL[L])}，%B ${f0(ts.pb, 2)}；帶寬 ${f0(bw, 1)}%（60 日均 ${f0(bwAvg, 1)}%），${bw < bwAvg * 0.8 ? '<b>收斂醞釀表態</b>' : bw > bwAvg * 1.2 ? '擴張、高波動階段' : '正常'}。</p>`) +
       sec('③ 價量結構', `<p>當日：${quad(dp1, doi1)}（全月份未平倉 ${sgnTxt(doi1)} 口）${vr < 0.8 ? '，<b>但量縮（' + vr.toFixed(2) + ' 倍均量），訊號打折</b>' : vr > 1.3 ? '，爆量（' + vr.toFixed(2) + ' 倍），訊號可信度高' : ''}。</p><p>近 5 日：指數 ${sgnTxt(dp5)} 點、未平倉 ${sgnTxt(doi5)} 口 → ${quad(dp5, doi5)}。</p><p>5 日/20 日均量比 ${(ind.volMA5[L] / ind.volMA20[L]).toFixed(2)}，${ind.volMA5[L] > ind.volMA20[L] * 1.15 ? '量能放大' : ind.volMA5[L] < ind.volMA20[L] * 0.85 ? '量能萎縮、觀望' : '量能持平'}。</p>`) +
@@ -676,7 +774,7 @@
     strat += scc ? `<p>• Sell Call <b>${f0(scc.k)}</b>：權利金 ${f0(scc.cp, 1)}，模型${winName} <b>${pct(scc.scW)}</b>（市場 ${pct(scc.scM)}），期望值 ${sgnTxt(scc.scEV, 1)} 點${R.res[0] ? (scc.k - adj >= R.res[0].p ? '，位於第一壓力之上 ✓' : '，<span class="up">仍在第一壓力之下，留意突破風險</span>') : ''}。</p>` : `<p>• Sell Call：門檻 ${tgt} 下無合適履約價。</p>`;
     if (ic) strat += `<p>• 雙賣 ${f0(ic.put.k)}P / ${f0(ic.call.k)}C：收 ${f0(ic.credit, 1)} 點，兩側同時${R.def === 'otm' ? '不被履約' : '獲利'} <b>${pct(ic.win)}</b>，建議加買外側成鐵兀鷹鎖住最大虧損。</p>`;
     if ((sp && !R.spEVok) || (scc && !R.scEVok)) strat += `<p class="warn">⚠ 模型估計波動（${pct(R.sigA)}）高於市場隱含（${pct(R.sm.atm)}）：勝率高不等於划算，建議降低口數或改價差單。</p>`;
-    strat += `<p><b>風險控管</b>：① 虧損達權利金 2～3 倍或指數有效跌破/突破關鍵價即停損；② ${R.n <= 3 ? '距到期僅 ' + R.n + ' 個交易日，Gamma 風險極高，部位宜小' : '距到期 ' + R.n + ' 個交易日，可分批建倉並隨指數調整'}；③ 保證金使用率建議 < 30～40%；④ 最後結算價＝到期日 13:00～13:30 加權指數簡單平均，最後半小時的大單可能影響結算，留意前一晚美股與重大事件。</p>`;
+    strat += `<p><b>風險控管</b>：① 虧損達權利金 2～3 倍或指數有效跌破/突破關鍵價即停損；② ${R.n <= 3 ? '距到期僅 ' + nTxt(R.n) + ' 個交易日，Gamma 風險極高，部位宜小' : '距到期 ' + nTxt(R.n) + ' 個交易日，可分批建倉並隨指數調整'}；③ 保證金使用率建議 < 30～40%；④ 最後結算價＝到期日 13:00～13:30 加權指數簡單平均，最後半小時的大單可能影響結算，留意前一晚美股與重大事件。</p>`;
     return { summary, tech, chip, strat };
   }
 
@@ -705,6 +803,7 @@
   $('target').addEventListener('input', () => { $('targetVal').textContent = $('target').value + '%'; });
   $('target').addEventListener('change', render);
   $('btnRefresh').addEventListener('click', () => load(true));
+  $('btnLive').addEventListener('click', () => { S.liveMode = !S.liveMode; updateLiveBtn(); if (S.liveMode) pollLive(true); else render(); });
   $('indSeg').addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return;
     S.indMode = b.dataset.i; document.querySelectorAll('#indSeg button').forEach(x => x.classList.toggle('on', x === b));

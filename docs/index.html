@@ -12,12 +12,12 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon.svg">
 <title>台指選擇權 履約價勝率分析</title>
-<link rel="stylesheet" href="style.css?v=10">
+<link rel="stylesheet" href="style.css?v=11">
 </head>
 <body>
 <header class="appbar">
   <div class="brand"><span class="logo">TXO</span><div><h1>台指選擇權勝率</h1><p class="sub">技術線圖 × 價量 × 籌碼 × 波動率</p></div></div>
-  <div class="status"><span id="dataDate" class="pill">載入中…</span><button id="btnRefresh" class="iconbtn" title="重新抓取最新資料">↻</button></div>
+  <div class="status"><span id="dataDate" class="pill">載入中…</span><button id="btnLive" class="iconbtn live" hidden title="盤中即時重算">⚡</button><button id="btnRefresh" class="iconbtn" title="重新抓取最新資料">↻</button></div>
 </header>
 
 <section class="quote" id="quote"></section>
@@ -27,6 +27,7 @@
   <label class="calbtn" title="輸入任意日期">📅<input type="date" id="expiryInput" aria-label="到期日"></label>
 </section>
 <p id="expiryNote" class="note"></p>
+<div id="liveBar" class="livebar"></div>
 
 <nav class="tabs" id="tabs">
   <button data-tab="ov" class="on">總覽</button><button data-tab="chain">T字報價</button><button data-tab="strat">策略</button><button data-tab="tech">技術</button><button data-tab="chip">籌碼</button>
@@ -128,8 +129,8 @@
 <div id="loading" class="loading"><div class="spinner"></div><p>正在讀取期交所最新資料…</p></div>
 <div id="tooltip" class="tooltip"></div>
 
-<script src="model.js?v=10"></script>
-<script src="charts.js?v=10"></script>
-<script src="app.js?v=10"></script>
+<script src="model.js?v=11"></script>
+<script src="charts.js?v=11"></script>
+<script src="app.js?v=11"></script>
 </body>
 </html>
