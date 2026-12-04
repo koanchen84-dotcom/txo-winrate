@@ -1,3 +1,5 @@
 # OpenAPI 原始快取（每次重抓）與產生的資料檔不進版控；台指期月檔 fut_TX_*.csv 需保留
 cache/*.txt
 docs/data/
+cache/dl_*
+*.pptx

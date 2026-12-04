@@ -121,7 +121,7 @@ const M = (() => {
       return fmtDate(d);
     };
     let guessed = 0;
-    for (const c of chains.keys()) if (!expiries.has(c)) { const g = guessExpiry(c); if (g) { expiries.set(c, g); guessed++; } }
+    for (const c of chains.keys()) if (!expiries.has(c)) { const g = guessExpiry(c); if (g) { expiries.set(c, g); if (g > dataDate) guessed++; } }   // 當天已到期的契約不計入推算數
     // 到期日當天收盤後即已結算，只列出尚未到期的契約
     const list = [...chains.keys()].filter(c => expiries.has(c) && expiries.get(c) > dataDate).map(c => {
       const exp = expiries.get(c);

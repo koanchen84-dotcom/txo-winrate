@@ -172,6 +172,116 @@ function To-JsonString([string]$s) {
 }
 function Ensure-Array([string]$t) { if ($t -and $t.TrimStart().StartsWith('[')) { return $t } return '[]' }
 
+# ---------- 當日收盤資料（期交所下載頁 / 證交所報表）----------
+# 期交所 OpenAPI 要到隔日清晨約 06:36 才有前一交易日資料；下載頁與證交所報表收盤後當天就有，因此優先使用，抓不到再退回 OpenAPI
+
+# 期交所下載頁 CSV（Big5）。$Days=0 表示當日資料，快取 20 分鐘；過去日期驗證通過後永久快取
+function Get-DownCsv([string]$Name, [string]$Url, [string]$Body, [int]$MaxAgeMin = 20, [string]$Expect = '^\s*\S*日期') {
+    $f = Join-Path $script:CacheDir "dl_$Name.csv"
+    if ((Test-Path $f) -and ((Get-Date) - (Get-Item $f).LastWriteTime).TotalMinutes -lt $MaxAgeMin) { $c = Read-Text $f; if ($c -match '(?m)^\s*\d{4}/\d{2}/\d{2},') { return $c } }
+    for ($try = 1; $try -le 3; $try++) {
+        try {
+            Start-Sleep -Milliseconds (600 * $try)
+            $bytes = Get-Bytes $Url $Body
+            $txt = $script:Big5.GetString($bytes)
+            if ($txt -notmatch $Expect) { throw "內容格式不符（$($txt.Length) chars）" }
+            Save-Text $f $txt
+            Write-Log "下載 $Name ($($txt.Length) chars)"
+            return $txt
+        } catch {
+            Write-Log "下載失敗 $Name 第 $try 次 : $($_.Exception.Message)"
+            if ($try -lt 3) { Start-Sleep -Seconds (2 * $try) }
+        }
+    }
+    return ''
+}
+function Get-WebText([string]$Name, [string]$Url, [string]$Expect, [int]$MaxAgeMin = 20, [switch]$Big5) {
+    $f = Join-Path $script:CacheDir "dl_$Name.txt"
+    if ((Test-Path $f) -and ((Get-Date) - (Get-Item $f).LastWriteTime).TotalMinutes -lt $MaxAgeMin) { return Read-Text $f }
+    for ($try = 1; $try -le 3; $try++) {
+        try {
+            Start-Sleep -Milliseconds (600 * $try)
+            $b = Get-Bytes $Url
+            $txt = if ($Big5) { $script:Big5.GetString($b) } else { $script:Utf8.GetString($b) }
+            if ($txt -notmatch $Expect) { throw "內容不符（$($txt.Length) chars）" }
+            Save-Text $f $txt
+            Write-Log "下載 $Name ($($txt.Length) chars)"
+            return $txt
+        } catch {
+            Write-Log "下載失敗 $Name 第 $try 次 : $($_.Exception.Message)"
+            if ($try -lt 3) { Start-Sleep -Seconds (2 * $try) }
+        }
+    }
+    return ''
+}
+# 下載頁 CSV → 與 OpenAPI 相同欄位名的 JSON；日期 yyyy/MM/dd 統一成 yyyyMMdd
+function Convert-DownCsv([string]$Text, [string[]]$Keys, [scriptblock]$Keep) {
+    if (-not $Text) { return '[]' }
+    $j = Normalize-Dataset ($Text -replace '^[^\r\n]*?(?=\S*日期)', '') $Keys @() $Keep
+    return [regex]::Replace($j, '"Date":"(\d{4})/(\d{2})/(\d{2})"', '"Date":"$1$2$3"')
+}
+function Has-Rows([string]$Json, [int]$Min = 1) { return ([regex]::Matches($Json, '"(?:Date|日期)":"').Count -ge $Min) }
+
+# 找出下載頁上最新、且已有結算價的選擇權交易日（當日需 15:00 後）
+function Get-SameDayOpt([string[]]$KOpt) {
+    $now = Get-TwNow
+    for ($i = 0; $i -le 7; $i++) {
+        $d = $now.Date.AddDays(-$i)
+        if ($d.DayOfWeek -in 'Saturday', 'Sunday') { continue }
+        if ($i -eq 0 -and ($now.Hour * 60 + $now.Minute) -lt 900) { continue }
+        $tag = $d.ToString('yyyyMMdd'); $q = [uri]::EscapeDataString($d.ToString('yyyy/MM/dd'))
+        $txt = Get-DownCsv "opt_$tag" 'https://www.taifex.com.tw/cht/3/optDataDown' "down_type=1&commodity_id=TXO&commodity_id2=&queryStartDate=$q&queryEndDate=$q" $(if ($i -eq 0) { 20 } else { 100000 })
+        $json = Convert-DownCsv $txt $KOpt { param($f) $f.Count -ge 18 -and $f[1].Trim() -eq 'TXO' -and $f[17].Trim() -eq '一般' }
+        $settled = [regex]::Matches($json, '"SettlementPrice":"\d').Count
+        if ($settled -ge 100) { return @{ date = $d; opt = $json } }
+        # 沒資料（休市或尚未公布）的檔案不要長期快取
+        $f = Join-Path $script:CacheDir "dl_opt_$tag.csv"; if (Test-Path $f) { Remove-Item $f -Force }
+    }
+    return $null
+}
+
+function Get-SameDay([string[]]$KOpt, [string[]]$KFut, [string[]]$KInst) {
+    $o = Get-SameDayOpt $KOpt
+    if (-not $o) { Write-Log '下載頁沒有可用的選擇權收盤資料'; return $null }
+    $d = $o.date; $tag = $d.ToString('yyyyMMdd'); $q = [uri]::EscapeDataString($d.ToString('yyyy/MM/dd'))
+    $old = $d -lt (Get-TwNow).Date; $age = $(if ($old) { 100000 } else { 20 })
+    $r = @{ date = $tag; opt = $o.opt }
+    $t = 'https://www.taifex.com.tw/cht/3/'
+    $r.futDay = Convert-DownCsv (Get-DownCsv "fut_$tag" ($t + 'futDataDown') "down_type=1&commodity_id=TX&commodity_id2=&queryStartDate=$q&queryEndDate=$q" $age) $KFut { param($f) $f.Count -ge 18 -and $f[1].Trim() -eq 'TX' }
+    $r.instFut = Convert-DownCsv (Get-DownCsv "instfut_$tag" ($t + 'futContractsDateDown') "queryStartDate=$q&queryEndDate=$q&commodityId=TXF" $age) (@('Date', 'ContractCode', 'Item') + $KInst) { param($f) $f[1].Trim() -eq '臺股期貨' }
+    $r.instOpt = Convert-DownCsv (Get-DownCsv "instopt_$tag" ($t + 'callsAndPutsDateDown') "queryStartDate=$q&queryEndDate=$q&commodityId=TXO" $age) (@('Date', 'ContractCode', 'CallPut', 'Item') + $KInst) { param($f) $f[1].Trim() -eq '臺指選擇權' }
+    $q0 = [uri]::EscapeDataString($d.AddDays(-29).ToString('yyyy/MM/dd'))
+    $r.pcr = Convert-DownCsv (Get-DownCsv "pcr_$tag" ($t + 'pcRatioDown') "queryStartDate=$q0&queryEndDate=$q" $age) @('Date', 'PutVolume', 'CallVolume', 'PutCallVolumeRatio%', 'PutOI', 'CallOI', 'PutCallOIRatio%') { param($f) $f[0] -match '^\d{4}/\d{2}/\d{2}$' }
+    $r.largeFut = Convert-DownCsv (Get-DownCsv "largefut_$tag" ($t + 'largeTraderFutDown') "queryStartDate=$q&queryEndDate=$q" $age) @('Date', 'Contract', 'ContractName', 'SettlementMonth', 'TypeOfTraders', 'Top5Buy', 'Top5Sell', 'Top10Buy', 'Top10Sell', 'OIOfMarket') { param($f) $f.Count -ge 10 -and $f[1].Trim() -eq 'TX' }
+    $r.largeOpt = Convert-DownCsv (Get-DownCsv "largeopt_$tag" ($t + 'largeTraderOptDown') "queryStartDate=$q&queryEndDate=$q" $age) @('Date', 'Contract', 'ContractName', 'CallPut', 'SettlementMonth', 'TypeOfTraders', 'Top5Buy', 'Top5Sell', 'Top10Buy', 'Top10Sell', 'OIOfMarket') { param($f) $f.Count -ge 11 -and $f[1].Trim() -eq 'TXO' }
+    # 官方 Delta（收盤後約 16:30 公布）：轉成網頁使用的「TXO,買賣權,到期月份,履約價,Delta,到期日」
+    $dt = Get-WebText "delta_$tag" "https://www.taifex.com.tw/file/taifex/Dailydownload/delta/chinese/Delta_$tag.csv" '(?m)^TXO\s*,' $age -Big5
+    $r.delta = (($dt -split "`r?`n") | Where-Object { $_ -match '^TXO\s*,' } | ForEach-Object { ($_.Split(',') | ForEach-Object { $_.Trim() }) -join ',' }) -join "`n"
+    # 證交所：加權指數當日收盤與漲跌、當月每日開高低收（欄位轉成 OpenAPI 格式）
+    $roc = '{0}{1}' -f ($d.Year - 1911), $d.ToString('MMdd')
+    try {
+        $mi = (Get-WebText "twsemi_$tag" "https://www.twse.com.tw/exchangeReport/MI_INDEX?response=json&date=$tag&type=IND" '發行量加權股價指數' $age) | ConvertFrom-Json
+        $title = ($mi.tables | Where-Object { $_.title -like '*價格指數*' } | Select-Object -First 1)
+        if ($title.title -notlike ('*' + ($d.Year - 1911) + '年' + $d.ToString('MM') + '月' + $d.ToString('dd') + '日*')) { throw "日期不符：$($title.title)" }
+        $row = $title.data | Where-Object { $_[0] -eq '發行量加權股價指數' } | Select-Object -First 1
+        $sign = $(if ("$($row[2])" -match '-') { '-' } else { '+' })
+        $r.taiexDay = '[{"日期":"' + $roc + '","指數":"發行量加權股價指數","收盤指數":"' + ($row[1] -replace ',', '') + '","漲跌":"' + $sign + '","漲跌點數":"' + ($row[3] -replace ',', '') + '","漲跌百分比":"' + ($row[4] -replace '[,+-]', '') + '","特殊處理註記":""}]'
+    } catch { Write-Log "證交所當日指數失敗: $($_.Exception.Message)" }
+    try {
+        $h = (Get-WebText "twsehist_$tag" "https://www.twse.com.tw/rwd/zh/TAIEX/MI_5MINS_HIST?date=$tag&response=json" '"stat":"OK"' $age) | ConvertFrom-Json
+        $rows = foreach ($x in $h.data) { '{"Date":"' + ($x[0] -replace '/', '') + '","OpeningIndex":"' + ($x[1] -replace ',', '') + '","HighestIndex":"' + ($x[2] -replace ',', '') + '","LowestIndex":"' + ($x[3] -replace ',', '') + '","ClosingIndex":"' + ($x[4] -replace ',', '') + '"}' }
+        if (@($rows) -match ('"Date":"' + $roc + '"')) { $r.twseIndex = '[' + (@($rows) -join ',') + ']' } else { throw '沒有當日資料' }
+    } catch { Write-Log "證交所指數歷史失敗: $($_.Exception.Message)" }
+    return $r
+}
+
+# JSON 中最新的日期（yyyyMMdd；民國 7 碼日期換成西元）
+function Max-Date([string]$Json) {
+    $m = 0; foreach ($x in [regex]::Matches("$Json", '"(?:Date|日期)":"(\d{7,8})"')) { $v = [int]$x.Groups[1].Value; if ($v -lt 10000000) { $v += 19110000 }; if ($v -gt $m) { $m = $v } }; return $m
+}
+# 當日來源比 OpenAPI 新（或同一天）就用當日來源
+function Pick-Newer([string]$Same, [string]$Api) { if ($Same -and (Has-Rows $Same) -and (Max-Date $Same) -ge (Max-Date $Api)) { return $Same } return $Api }
+
 function Build-Market([switch]$Force) {
     if (-not $Force -and $script:MarketCache -and ((Get-Date) - $script:MarketCacheTime).TotalMinutes -lt 15) { return $script:MarketCache }
     Write-Log '組合市場資料...'
@@ -181,6 +291,11 @@ function Build-Market([switch]$Force) {
     $kFut = 'Date','Contract','ContractMonth(Week)','Open','High','Low','Last','Change','%','Volume','SettlementPrice','OpenInterest','BestBid','BestAsk','HistoricalHigh','HistoricalLow','TradingHalt','TradingSession','Volume(ExecutionsAmongSpreadOrderAndSingleOrderOnly)'
     $futDayTxt = Get-CachedText 'DailyMarketReportFut' ($api + 'DailyMarketReportFut') 20 -Force:$Force
     $futDay = Normalize-Dataset $futDayTxt $kFut @('"Contract":"TX"') { param($f) $f[1] -eq 'TX' }
+    $kOpt = 'Date','Contract','ContractMonth(Week)','StrikePrice','CallPut','Open','High','Low','Close','Volume','SettlementPrice','OpenInterest','BestBid','BestAsk','HistoricalHigh','HistoricalLow','TradingHalt','TradingSession'
+    $kInst = 'TradingVolume(Long)','TradingValue(Long)(Thousands)','TradingVolume(Short)','TradingValue(Short)(Thousands)','TradingVolume(Net)','TradingValue(Net)(Thousands)','OpenInterest(Long)','ContractValueofOpenInterest(Long)(Thousands)','OpenInterest(Short)','ContractValueofOpenInterest(Short)(Thousands)','OpenInterest(Net)','ContractValueofOpenInterest(Net)(Thousands)'
+    $sd = $null
+    try { $sd = Get-SameDay $kOpt $kFut $kInst } catch { Write-Log "當日資料失敗: $($_.Exception.Message)" }
+    if ($sd) { $futDay = Pick-Newer $sd.futDay $futDay }
 
     $m0 = (Get-TwNow).Date.AddDays(1 - (Get-TwNow).Day)
     $futParts = @()
@@ -191,9 +306,10 @@ function Build-Market([switch]$Force) {
     $nf = Join-Path $script:CacheDir ("night_TX_" + $m0.ToString('yyyyMM') + ".csv")
     $futNight = if (Test-Path $nf) { Read-Text $nf } else { '' }
 
-    $kOpt = 'Date','Contract','ContractMonth(Week)','StrikePrice','CallPut','Open','High','Low','Close','Volume','SettlementPrice','OpenInterest','BestBid','BestAsk','HistoricalHigh','HistoricalLow','TradingHalt','TradingSession'
     $optTxt = Get-CachedText 'DailyMarketReportOpt' ($api + 'DailyMarketReportOpt') 20 -Force:$Force
     $opt = Normalize-Dataset $optTxt $kOpt @('"Contract":"TXO"', '"TradingSession":"一般"') { param($f) $f[1] -eq 'TXO' -and $f[17] -eq '一般' }
+    $useSame = $sd -and (Max-Date $sd.opt) -ge (Max-Date $opt)
+    if ($useSame) { $opt = $sd.opt; Write-Log "選擇權採用當日下載頁資料 $($sd.date)" } else { Write-Log '選擇權採用 OpenAPI 資料' }
     # 移除網頁用不到的欄位，縮小手機下載量（約 -40%）
     $opt = [regex]::Replace($opt, '"(Open|High|Low|HistoricalHigh|HistoricalLow|TradingHalt)":"[^"]*",', '')
     # Delta：網頁使用 CSV 列「TXO,買賣權,到期月份,履約價,Delta,到期日」；若 API 回 JSON 則轉成此格式
@@ -204,8 +320,9 @@ function Build-Market([switch]$Force) {
     } else {
         $delta = (($deltaTxt -split "`r?`n") | Where-Object { $_ -like 'TXO,*' }) -join "`n"
     }
+    # OpenAPI 的 Delta 沒有日期；選擇權改用當日資料時，Delta 也只用同一天的檔案（沒有就讓網頁以模型推算並標示）
+    if ($useSame) { $delta = $sd.delta }
 
-    $kInst = 'TradingVolume(Long)','TradingValue(Long)(Thousands)','TradingVolume(Short)','TradingValue(Short)(Thousands)','TradingVolume(Net)','TradingValue(Net)(Thousands)','OpenInterest(Long)','ContractValueofOpenInterest(Long)(Thousands)','OpenInterest(Short)','ContractValueofOpenInterest(Short)(Thousands)','OpenInterest(Net)','ContractValueofOpenInterest(Net)(Thousands)'
     $pcr      = Normalize-Dataset (Get-CachedText 'PutCallRatio' ($api + 'PutCallRatio') 20 -Force:$Force) @('Date','PutVolume','CallVolume','PutCallVolumeRatio%','PutOI','CallOI','PutCallOIRatio%') @('"Date"') { param($f) $f[0] -match '^\d{8}$' }
     $instFut  = Normalize-Dataset (Get-CachedText 'InstFut' ($api + 'MarketDataOfMajorInstitutionalTradersDetailsOfFuturesContractsBytheDate') 20 -Force:$Force) (@('Date','ContractCode','Item') + $kInst) @('"ContractCode":"臺股期貨"') { param($f) $f[1] -eq '臺股期貨' }
     $instOpt  = Normalize-Dataset (Get-CachedText 'InstOpt' ($api + 'MarketDataOfMajorInstitutionalTradersDetailsOfCallsAndPutsBytheDate') 20 -Force:$Force) (@('Date','ContractCode','CallPut','Item') + $kInst) @('"ContractCode":"臺指選擇權"') { param($f) $f[1] -eq '臺指選擇權' }
@@ -216,6 +333,11 @@ function Build-Market([switch]$Force) {
     $optMargin = Normalize-Dataset (Get-CachedText 'IndexMargin' ($api + 'IndexFuturesAndOptionsMargining') 60 -Force:$Force) @('Contract','ClearingMargin','MaintenanceMargin','InitialMargin','Date') @('"Contract":"臺指選擇權風險保證金') { param($f) $f[0] -like '臺指選擇權風險保證金*' }
     # 證交所每日收盤行情：加權指數收盤與官方漲跌（TXO 結算標的）
     $taiexDay = Filter-JsonLines (Get-CachedText 'TwseMiIndex' 'https://openapi.twse.com.tw/v1/exchangeReport/MI_INDEX' 20 -Force:$Force) @('"指數":"發行量加權股價指數"')
+    if ($sd) {
+        $pcr = Pick-Newer $sd.pcr $pcr; $instFut = Pick-Newer $sd.instFut $instFut; $instOpt = Pick-Newer $sd.instOpt $instOpt
+        $largeFut = Pick-Newer $sd.largeFut $largeFut; $largeOpt = Pick-Newer $sd.largeOpt $largeOpt
+        $twse = Pick-Newer $sd.twseIndex $twse; $taiexDay = Pick-Newer $sd.taiexDay $taiexDay
+    }
     # 證交所官方休市日（TXO 交易日與證交所相同），用於計算剩餘交易日
     $holTxt = Get-CachedText 'TwseHoliday' 'https://openapi.twse.com.tw/v1/holidaySchedule/holidaySchedule' 720 -Force:$Force
     $hol = New-Object System.Collections.Generic.List[string]

@@ -12,7 +12,7 @@
 > ⚠ 不要直接雙擊 `docs/index.html`：那樣只能看到最後一次的離線快照。要最新資料請用 `start.bat` 或雲端網址。
 
 ## 手機版 / 雲端部署（GitHub Pages，免費、免開電腦）
-GitHub Actions 排定於台灣時間週二～六 07:07、07:37、09:12 抓取前一交易日資料（期交所約 06:36 公布；GitHub 定時可能延遲或略過，可到 Actions 頁手動按 Run workflow）。
+GitHub Actions 排定於台灣時間交易日 16:45、18:15、20:45 抓取當日收盤資料（期交所下載頁、證交所報表收盤後當天即有；官方 Delta 約 16:30 公布），並於週二～六 07:07、07:37、09:12 再以期交所 OpenAPI 補抓一次。GitHub 定時可能延遲或略過，可到 Actions 頁手動按 Run workflow。
 
 1. 在 GitHub 建立一個 **Public** 倉庫（例如 `txo-winrate`；私人倉庫需付費方案才能用 Pages）。
 2. 用 GitHub Desktop：File → Add local repository → 選本資料夾（提示非 git 倉庫時選 *create a repository*）→ Commit → Publish repository（取消勾選 *Keep this code private*）。
