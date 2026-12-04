@@ -147,7 +147,13 @@
       if (pay < minPay) { minPay = pay; maxPain = x.k; }
     }
     const def = $('winDef').value, target = +$('target').value / 100;
-    const prem = (o, k, isCall) => (o && o.settle > 0) ? o.settle : M.black(F, k, T, sigK(k), isCall);
+    // 權利金貼近市場：委買、委賣都有且價差合理 → 用中價；否則用結算價；都沒有才用模型估價。
+    // 賣方實際只賣得到委買價、買方要付委賣價，所以勝率／期望值依買賣方向分別計算。
+    const okQ = o => o && o.bid > 0 && o.ask >= o.bid && o.ask - o.bid <= Math.max(5, 0.3 * (o.bid + o.ask) / 2);
+    const prem = (o, k, isCall) => okQ(o) ? (o.bid + o.ask) / 2 : (o && o.settle > 0) ? o.settle : M.black(F, k, T, sigK(k), isCall);
+    const pSrc = o => okQ(o) ? 'mid' : (o && o.settle > 0) ? 'settle' : 'model';
+    const sellPx = (o, ref) => okQ(o) ? o.bid : (o && o.bid > 0 && o.bid < ref && o.bid >= 0.6 * ref) ? o.bid : ref;
+    const buyPx = (o, ref) => okQ(o) ? o.ask : (o && o.ask > ref && o.ask <= 1.6 * ref) ? o.ask : ref;
     const bDelta = (k, isCall) => { const v = sigK(k) * Math.sqrt(T); const d1 = (Math.log(F / k) + v * v / 2) / v; return isCall ? M.N(d1) : M.N(d1) - 1; };
     for (const s of strikes) {
       if (s.C) { s.C.mDelta = bDelta(s.k, true); if (!isFinite(s.C.delta)) { s.C.delta = s.C.mDelta; s.C.dEst = true; } }
@@ -155,12 +161,13 @@
     }
     const rows = strikes.map(s => {
       const k = s.k, cp = prem(s.C, k, true), pp = prem(s.P, k, false);
+      const cs = sellPx(s.C, cp), ps = sellPx(s.P, pp), cb = buyPx(s.C, cp), pb = buyPx(s.P, pp);
       return {
-        k, s, cp, pp,
-        scW: def === 'otm' ? dist.below(k) : dist.below(k + cp), spW: def === 'otm' ? dist.above(k) : dist.above(k - pp),
-        scM: def === 'otm' ? mkt.below(k) : mkt.below(k + cp), spM: def === 'otm' ? mkt.above(k) : mkt.above(k - pp),
-        bcW: dist.above(k + cp), bpW: dist.below(k - pp), bcM: mkt.above(k + cp), bpM: mkt.below(k - pp),
-        scEV: cp - dist.eCall(k), spEV: pp - dist.ePut(k), otmC: dist.below(k), otmP: dist.above(k)
+        k, s, cp, pp, cs, ps, cb, pb, cSrc: pSrc(s.C), pSrc: pSrc(s.P),
+        scW: def === 'otm' ? dist.below(k) : dist.below(k + cs), spW: def === 'otm' ? dist.above(k) : dist.above(k - ps),
+        scM: def === 'otm' ? mkt.below(k) : mkt.below(k + cs), spM: def === 'otm' ? mkt.above(k) : mkt.above(k - ps),
+        bcW: dist.above(k + cb), bpW: dist.below(k - pb), bcM: mkt.above(k + cb), bpM: mkt.below(k - pb),
+        scEV: cs - dist.eCall(k), spEV: ps - dist.ePut(k), otmC: dist.below(k), otmP: dist.above(k)
       };
     });
     const minPrem = 1;
@@ -171,12 +178,12 @@
       if (pos.length && pos[0][premKey] >= 0.25 * atTarget[premKey]) return { r: pos[0], evOk: true };
       return { r: atTarget, evOk: false };
     };
-    const spP = pick(rows.filter(r => r.k < F && r.pp >= minPrem && r.spW >= target), 'pp', 'spEV');
-    const scP = pick(rows.filter(r => r.k > F && r.cp >= minPrem && r.scW >= target), 'cp', 'scEV');
+    const spP = pick(rows.filter(r => r.k < F && r.ps >= minPrem && r.spW >= target), 'ps', 'spEV');
+    const scP = pick(rows.filter(r => r.k > F && r.cs >= minPrem && r.scW >= target), 'cs', 'scEV');
     const spC = spP.r, scC = scP.r;
     let ic = null;
     if (spC && scC) {
-      const credit = spC.pp + scC.cp;
+      const credit = spC.ps + scC.cs;
       const win = def === 'otm' ? dist.between(spC.k, scC.k) : dist.between(spC.k - credit, scC.k + credit);
       ic = { put: spC, call: scC, credit, win, ev: credit - dist.ePut(spC.k) - dist.eCall(scC.k) };
     }
@@ -440,8 +447,8 @@
     const pref = ts.score >= 0.15 ? 'sp' : ts.score <= -0.15 ? 'sc' : 'ic';
     const mini = (key, nm, k, w, sub) => `<div class="smc ${pref === key ? 'fav' : ''}" data-goto="strat"><div class="ring" style="--p:${(w * 100).toFixed(0)};--c:${w >= R.target ? 'var(--accent)' : 'var(--accent2)'}"><b>${Math.round(w * 100)}%</b></div><div><div class="nm">${nm}${pref === key ? ' ★' : ''}</div><div class="k">${k}</div><div class="s">${sub}</div></div></div>`;
     $('stratMini').innerHTML =
-      (R.spC ? mini('sp', 'Sell Put', f0(R.spC.k) + ' P', R.spC.spW, `收 ${f0(R.spC.pp, 1)} 點・EV ${sgnTxt(R.spC.spEV, 1)}`) : '') +
-      (R.scC ? mini('sc', 'Sell Call', f0(R.scC.k) + ' C', R.scC.scW, `收 ${f0(R.scC.cp, 1)} 點・EV ${sgnTxt(R.scC.scEV, 1)}`) : '') +
+      (R.spC ? mini('sp', 'Sell Put', f0(R.spC.k) + ' P', R.spC.spW, `收 ${f0(R.spC.ps, 1)} 點・EV ${sgnTxt(R.spC.spEV, 1)}`) : '') +
+      (R.scC ? mini('sc', 'Sell Call', f0(R.scC.k) + ' C', R.scC.scW, `收 ${f0(R.scC.cs, 1)} 點・EV ${sgnTxt(R.scC.scEV, 1)}`) : '') +
       (R.ic ? mini('ic', '雙賣區間', `${f0(R.ic.put.k)}/${f0(R.ic.call.k)}`, R.ic.win, `收 ${f0(R.ic.credit, 1)} 點・EV ${sgnTxt(R.ic.ev, 1)}`) : '') ||
       '<p class="muted">此門檻下無合適履約價，可到 T字報價 調低門檻。</p>';
     $('scoreBadge').className = 'badge ' + lab.c; $('scoreBadge').textContent = `${sgnTxt(ts.score * 100)}｜${lab.t}`;
@@ -565,7 +572,7 @@
     const step = stepSel === 'auto' ? [50, 100, 200, 500].find(st => rows.filter(r => r.k % st === 0).length <= 70) || 500 : +stepSel;
     rows = rows.filter(r => r.k % step === 0);
     const atmK = rows.reduce((b, r) => (!b || Math.abs(r.k - R.F) < Math.abs(b.k - R.F)) ? r : b, null);
-    $('tableTitle').textContent = `${R.c.code}・到期 ${R.c.expiry}・遠期價 ${f0(R.F)}・間距 ${step}・${R.def === 'otm' ? '到期價外' : '含權利金'}勝率`;
+    $('tableTitle').textContent = `${R.c.code}・到期 ${R.c.expiry}・遠期價 ${f0(R.F)}・間距 ${step}・${R.def === 'otm' ? '到期價外' : '含權利金'}勝率・權利金＝${pxWhen(R)}委買委賣中價`;
     const adj = R.basisAdj, srK = [...R.res, ...R.sup].map(x => x.p + adj), tgt = R.target;
     const maxOI = Math.max(1, ...rows.flatMap(r => [r.s.C ? r.s.C.oi : 0, r.s.P ? r.s.P.oi : 0]));
     const winCell = (m, mk, tipHtml, dir) => {
@@ -582,21 +589,22 @@
       if (R.putWall && r.k === R.putWall.k) marks.push('<span class="mk pw">P牆</span>');
       if (r.k === R.maxPain) marks.push('<span class="mk mp">痛點</span>');
       if (srK.some(p => Math.abs(p - r.k) < step / 2)) marks.push('<span class="mk sr">關鍵</span>');
+      const srcTxt = (src, o) => src === 'mid' ? `（委買 ${f0(o.bid, 1)}／委賣 ${f0(o.ask, 1)} 的中價）` : src === 'settle' ? '（結算價：收盤時委買委賣價差過大或缺報價）' : '（模型估價：沒有市場報價）';
       // 賣出一口所需原始保證金、權利金報酬率與 Greeks（Theta＝每交易日時間價值）
-      const mC = S.margin ? M.shortMargin('C', r.k, r.cp, R.idxPx, S.margin) : NaN, mP = S.margin ? M.shortMargin('P', r.k, r.pp, R.idxPx, S.margin) : NaN;
+      const mC = S.margin ? M.shortMargin('C', r.k, r.cs, R.idxPx, S.margin) : NaN, mP = S.margin ? M.shortMargin('P', r.k, r.ps, R.idxPx, S.margin) : NaN;
       const gC = M.greeks(R.F, r.k, R.T, R.sigK(r.k), true), gP = M.greeks(R.F, r.k, R.T, R.sigK(r.k), false);
-      const xC = S.margin ? `<br>賣出保證金 ${f0(mC)} 元（報酬率 ${pct(r.cp * M.MULT / mC, 1)}）<br>Theta ${f0(gC.theta, 1)} 點/日・Vega ${f0(gC.vega, 1)} 點/1%IV` : '';
-      const xP = S.margin ? `<br>賣出保證金 ${f0(mP)} 元（報酬率 ${pct(r.pp * M.MULT / mP, 1)}）<br>Theta ${f0(gP.theta, 1)} 點/日・Vega ${f0(gP.vega, 1)} 點/1%IV` : '';
-      const tC = `<b>${f0(r.k)} Call</b><br>權利金 ${f0(r.cp, 1)}（損益兩平 ${f0(r.k + r.cp)}）<br>到期價外機率 ${pct(r.otmC)}<br>賣方勝率 模型 ${pct(r.scW)} / 市場 ${pct(r.scM)}<br>買方勝率 模型 ${pct(r.bcW)} / 市場 ${pct(r.bcM)}<br>賣方期望值 ${sgnTxt(r.scEV, 1)} 點（${sgnTxt(r.scEV * 50)} 元）<br>未平倉 ${f0(C.oi || 0)}・成交 ${f0(C.vol || 0)}${xC}`;
-      const tP = `<b>${f0(r.k)} Put</b><br>權利金 ${f0(r.pp, 1)}（損益兩平 ${f0(r.k - r.pp)}）<br>到期價外機率 ${pct(r.otmP)}<br>賣方勝率 模型 ${pct(r.spW)} / 市場 ${pct(r.spM)}<br>買方勝率 模型 ${pct(r.bpW)} / 市場 ${pct(r.bpM)}<br>賣方期望值 ${sgnTxt(r.spEV, 1)} 點（${sgnTxt(r.spEV * 50)} 元）<br>未平倉 ${f0(P.oi || 0)}・成交 ${f0(P.vol || 0)}${xP}`;
+      const xC = S.margin ? `<br>賣出保證金 ${f0(mC)} 元（報酬率 ${pct(r.cs * M.MULT / mC, 1)}）<br>Theta ${f0(gC.theta, 1)} 點/日・Vega ${f0(gC.vega, 1)} 點/1%IV` : '';
+      const xP = S.margin ? `<br>賣出保證金 ${f0(mP)} 元（報酬率 ${pct(r.ps * M.MULT / mP, 1)}）<br>Theta ${f0(gP.theta, 1)} 點/日・Vega ${f0(gP.vega, 1)} 點/1%IV` : '';
+      const tC = `<b>${f0(r.k)} Call</b><br>權利金 ${f0(r.cp, 1)}${srcTxt(r.cSrc, C)}<br>賣出（委買）${f0(r.cs, 1)}・買進（委賣）${f0(r.cb, 1)}<br>賣方損益兩平 ${f0(r.k + r.cs)}<br>到期價外機率 ${pct(r.otmC)}<br>賣方勝率 模型 ${pct(r.scW)} / 市場 ${pct(r.scM)}<br>買方勝率 模型 ${pct(r.bcW)} / 市場 ${pct(r.bcM)}<br>賣方期望值 ${sgnTxt(r.scEV, 1)} 點（${sgnTxt(r.scEV * 50)} 元）<br>未平倉 ${f0(C.oi || 0)}・成交 ${f0(C.vol || 0)}${xC}`;
+      const tP = `<b>${f0(r.k)} Put</b><br>權利金 ${f0(r.pp, 1)}${srcTxt(r.pSrc, P)}<br>賣出（委買）${f0(r.ps, 1)}・買進（委賣）${f0(r.pb, 1)}<br>賣方損益兩平 ${f0(r.k - r.ps)}<br>到期價外機率 ${pct(r.otmP)}<br>賣方勝率 模型 ${pct(r.spW)} / 市場 ${pct(r.spM)}<br>買方勝率 模型 ${pct(r.bpW)} / 市場 ${pct(r.bpM)}<br>賣方期望值 ${sgnTxt(r.spEV, 1)} 點（${sgnTxt(r.spEV * 50)} 元）<br>未平倉 ${f0(P.oi || 0)}・成交 ${f0(P.vol || 0)}${xP}`;
       const itmC = r.k < R.F ? 'itm' : '', itmP = r.k > R.F ? 'itm' : '';
       const dTxt = (o) => isFinite(o.delta) ? o.delta.toFixed(3) + (o.dEst ? '*' : '') : '-';
       return `<tr class="${r === atmK ? 'atm' : ''}">
-        ${oiCell(C.oi, 'c', itmC)}<td class="${itmC} ${C.live ? 'lv' : ''}">${f0(r.cp, 1)}</td><td class="${itmC}">${dTxt(C)}</td>
+        ${oiCell(C.oi, 'c', itmC)}<td class="${itmC} ${C.live ? 'lv' : ''} q-${r.cSrc}">${f0(r.cp, 1)}</td><td class="${itmC}">${dTxt(C)}</td>
         ${winCell(r.bcW, r.bcM, tC, 'buy')}${winCell(r.scW, r.scM, tC, 'sell')}${evCell(r.scEV)}
         <td class="k">${f0(r.k)}${marks.join('')}</td>
         ${evCell(r.spEV)}${winCell(r.spW, r.spM, tP, 'sell')}${winCell(r.bpW, r.bpM, tP, 'buy')}
-        <td class="${itmP}">${dTxt(P)}</td><td class="${itmP} ${P.live ? 'lv' : ''}">${f0(r.pp, 1)}</td>${oiCell(P.oi, 'p', itmP)}
+        <td class="${itmP}">${dTxt(P)}</td><td class="${itmP} ${P.live ? 'lv' : ''} q-${r.pSrc}">${f0(r.pp, 1)}</td>${oiCell(P.oi, 'p', itmP)}
       </tr>`;
     }).join('');
     if (S.chainCode !== R.c.code) { S.chainCode = R.c.code; S.scrolled = false; }   // 只在換契約時自動捲到價平，即時刷新不打斷瀏覽
@@ -607,6 +615,9 @@
   // ---------- 各到期日最佳風險調整報酬（Sharpe / Sortino）----------
   // 以技術模型的到期分布計算每個候選組合到期損益的期望值、標準差與下檔標準差（目標 0）。
   // Sharpe = 期望值 ÷ 標準差；Sortino = 期望值 ÷ 下檔標準差。都是「單筆持有到期」的比率，不年化。
+  const FEE_PER_LOT = 35;   // 手續費每口估計（元），各券商不同
+  // 權利金報價時點：本機即時模式顯示報價時間，否則為資料日收盤
+  const pxWhen = R => R.live ? `即時 ${(S.liveStr && S.liveStr.time) || ''} ` : `${String(R.dataDate || '').replace(/.*?(\d{2})-?(\d{2})$/, '$1/$2')} 收盤`;
   const RK_COST = 1;   // 每口成本估計（點）：手續費＋期交稅，持有到期結算不再另計
   function riskRank(R) {
     const d = R.dist, X = d.S, p = d.p, G = X.length, lo = d.quant(0.025), hi = d.quant(0.975);
@@ -687,21 +698,27 @@
       const m = marginFor(legs); if (!m) return [];
       return [['原始保證金', `${f0(m.init)} 元（報酬率 <b>${pct(credit * M.MULT / m.init, 1)}</b>）`], ['維持保證金', `${f0(m.maint)} 元`]];
     };
+    // 市場報價：收盤委買／委賣與中價；沒有合理報價時說明改用哪種價格
+    const qTxt = (o, ref) => (o && o.bid > 0 && o.ask > 0 ? `委買 ${f0(o.bid, 1)}／委賣 ${f0(o.ask, 1)}${o.ask - o.bid > Math.max(5, 0.3 * (o.bid + o.ask) / 2) ? '（<span class="down">價差大，成交價可能較差</span>）' : ''}` : o && o.settle > 0 ? `收盤缺委買或委賣，參考結算價 ${f0(o.settle, 1)}` : `無市場報價，模型估 ${f0(ref, 1)}`)
+      + (o ? `<br><small>${pxWhen(R)}・成交 ${f0(o.vol || 0)} 口・未平倉 ${f0(o.oi || 0)} 口${!(o.vol >= 10) ? '・<span class="down">成交清淡，掛單可能等不到成交</span>' : ''}</small>` : '');
+    // 稅費：期交稅＝權利金 × 50 × 0.1%，手續費依券商不同，以每口約 35 元估
+    const costRow = prems => { const fee = prems.reduce((a, p) => a + FEE_PER_LOT + p * M.MULT * 0.001, 0), gross = prems.reduce((a, p) => a + p, 0) * M.MULT;
+      return ['稅費（估）', `約 ${f0(fee)} 元（期交稅 0.1%＋手續費每口約 ${FEE_PER_LOT} 元，依券商而定）<br>扣除後實收約 <b>${f0(gross - fee)}</b> 元`]; };
     let h = '';
-    h += card('sp', 'Sell Put 賣出賣權', sp && sp.spW, sp ? f0(sp.k) + ' P' : '—', sp ? `<div class="payoff">${Charts.payoff([{ type: 'P', k: sp.k, prem: sp.pp, qty: -1 }], d, { be: [sp.k - sp.pp] })}</div>${rows([
+    h += card('sp', 'Sell Put 賣出賣權', sp && sp.spW, sp ? f0(sp.k) + ' P' : '—', sp ? `<div class="payoff">${Charts.payoff([{ type: 'P', k: sp.k, prem: sp.ps, qty: -1 }], d, { be: [sp.k - sp.ps] })}</div>${rows([
       ['模型' + winName, `<b>${pct(sp.spW)}</b>`], ['市場隱含', `${pct(sp.spM)}（<span class="${cls(sp.spW - sp.spM)}">${sgnTxt((sp.spW - sp.spM) * 100, 1)}%</span>）`],
-      ['權利金', `${f0(sp.pp, 1)} 點 ≈ ${f0(sp.pp * 50)} 元`], ['損益兩平', f0(sp.k - sp.pp, 1)], ['期望值', `<span class="${cls(sp.spEV)}">${sgnTxt(sp.spEV, 1)} 點</span>`],
-      ...mgRows([{ type: 'P', k: sp.k, prem: sp.pp, qty: -1 }], sp.pp),
+      ['可收權利金', `<b>${f0(sp.ps, 1)}</b> 點 ≈ ${f0(sp.ps * 50)} 元`], ['市場報價', qTxt(sp.s.P, sp.pp)], costRow([sp.ps]), ['損益兩平', f0(sp.k - sp.ps, 1)], ['期望值', `<span class="${cls(sp.spEV)}">${sgnTxt(sp.spEV, 1)} 點</span>`],
+      ...mgRows([{ type: 'P', k: sp.k, prem: sp.ps, qty: -1 }], sp.ps),
       ['Delta / 未平倉', `${sp.s.P && isFinite(sp.s.P.delta) ? sp.s.P.delta.toFixed(3) : '-'} / ${f0(sp.s.P ? sp.s.P.oi : 0)}`]])}${evWarn(R.spEVok)}` : none);
-    h += card('sc', 'Sell Call 賣出買權', sc && sc.scW, sc ? f0(sc.k) + ' C' : '—', sc ? `<div class="payoff">${Charts.payoff([{ type: 'C', k: sc.k, prem: sc.cp, qty: -1 }], d, { be: [sc.k + sc.cp] })}</div>${rows([
+    h += card('sc', 'Sell Call 賣出買權', sc && sc.scW, sc ? f0(sc.k) + ' C' : '—', sc ? `<div class="payoff">${Charts.payoff([{ type: 'C', k: sc.k, prem: sc.cs, qty: -1 }], d, { be: [sc.k + sc.cs] })}</div>${rows([
       ['模型' + winName, `<b>${pct(sc.scW)}</b>`], ['市場隱含', `${pct(sc.scM)}（<span class="${cls(sc.scW - sc.scM)}">${sgnTxt((sc.scW - sc.scM) * 100, 1)}%</span>）`],
-      ['權利金', `${f0(sc.cp, 1)} 點 ≈ ${f0(sc.cp * 50)} 元`], ['損益兩平', f0(sc.k + sc.cp, 1)], ['期望值', `<span class="${cls(sc.scEV)}">${sgnTxt(sc.scEV, 1)} 點</span>`],
-      ...mgRows([{ type: 'C', k: sc.k, prem: sc.cp, qty: -1 }], sc.cp),
+      ['可收權利金', `<b>${f0(sc.cs, 1)}</b> 點 ≈ ${f0(sc.cs * 50)} 元`], ['市場報價', qTxt(sc.s.C, sc.cp)], costRow([sc.cs]), ['損益兩平', f0(sc.k + sc.cs, 1)], ['期望值', `<span class="${cls(sc.scEV)}">${sgnTxt(sc.scEV, 1)} 點</span>`],
+      ...mgRows([{ type: 'C', k: sc.k, prem: sc.cs, qty: -1 }], sc.cs),
       ['Delta / 未平倉', `${sc.s.C && isFinite(sc.s.C.delta) ? sc.s.C.delta.toFixed(3) : '-'} / ${f0(sc.s.C ? sc.s.C.oi : 0)}`]])}${evWarn(R.scEVok)}` : none);
-    h += card('ic', '雙賣區間（勒式）', ic && ic.win, ic ? `${f0(ic.put.k)}P / ${f0(ic.call.k)}C` : '—', ic ? `<div class="payoff">${Charts.payoff([{ type: 'P', k: ic.put.k, prem: ic.put.pp, qty: -1 }, { type: 'C', k: ic.call.k, prem: ic.call.cp, qty: -1 }], d, { be: [ic.put.k - ic.credit, ic.call.k + ic.credit] })}</div>${rows([
-      ['同時' + winName, `<b>${pct(ic.win)}</b>`], ['合計權利金', `${f0(ic.credit, 1)} 點 ≈ ${f0(ic.credit * 50)} 元`],
+    h += card('ic', '雙賣區間（勒式）', ic && ic.win, ic ? `${f0(ic.put.k)}P / ${f0(ic.call.k)}C` : '—', ic ? `<div class="payoff">${Charts.payoff([{ type: 'P', k: ic.put.k, prem: ic.put.ps, qty: -1 }, { type: 'C', k: ic.call.k, prem: ic.call.cs, qty: -1 }], d, { be: [ic.put.k - ic.credit, ic.call.k + ic.credit] })}</div>${rows([
+      ['同時' + winName, `<b>${pct(ic.win)}</b>`], ['合計可收權利金', `<b>${f0(ic.credit, 1)}</b> 點 ≈ ${f0(ic.credit * 50)} 元（Put ${f0(ic.put.ps, 1)}＋Call ${f0(ic.call.cs, 1)}，皆以委買價）`], costRow([ic.put.ps, ic.call.cs]),
       ['損益兩平', `${f0(ic.put.k - ic.credit)} ～ ${f0(ic.call.k + ic.credit)}`], ['期望值', `<span class="${cls(ic.ev)}">${sgnTxt(ic.ev, 1)} 點</span>`],
-      ...mgRows([{ type: 'P', k: ic.put.k, prem: ic.put.pp, qty: -1 }, { type: 'C', k: ic.call.k, prem: ic.call.cp, qty: -1 }], ic.credit),
+      ...mgRows([{ type: 'P', k: ic.put.k, prem: ic.put.ps, qty: -1 }, { type: 'C', k: ic.call.k, prem: ic.call.cs, qty: -1 }], ic.credit),
       ['建議保護', `買 ${f0(snapK(ic.put.k - 500, -1))}P / ${f0(snapK(ic.call.k + 500, 1))}C 成鐵兀鷹`]])}` : none);
     $('strategies').innerHTML = h;
     $('anaStrat').innerHTML = analysisText(R).strat;
@@ -741,7 +758,7 @@
   }
 
   // ---------- 自訂策略試算 ----------
-  // 腳位 {side:'S'|'B', type:'C'|'P', k, qty}；權利金取期交所結算價；損益單位：點（1 點 = 50 元）
+  // 腳位 {side:'S'|'B', type:'C'|'P', k, qty}；權利金：賣出用委買價、買進用委賣價；損益單位：點（1 點 = 50 元）
   function rowAt(k) { return S.R.rows.find(r => r.k === k); }
   function snapK(k, dir) {   // 找最接近且存在的履約價（dir<0 往下、>0 往上、0 最近）
     const ks = S.R.rows.map(r => r.k);
@@ -756,23 +773,25 @@
       condor: [['S', 'P', spK], ['B', 'P', snapK(spK - w, -1)], ['S', 'C', scK], ['B', 'C', snapK(scK + w, 1)]], strangle: [['S', 'P', spK], ['S', 'C', scK]], clear: [] }[name] || [];
     S.legs = L.map(([side, type, k]) => ({ side, type, k, qty: 1 }));
   }
+  // 腳位成交價：賣出以委買價、買進以委賣價（沒有合理報價時用中價／結算價）
+  const legPx = (r, l) => !r ? NaN : l.side === 'S' ? (l.type === 'C' ? r.cs : r.ps) : (l.type === 'C' ? r.cb : r.pb);
   function renderBuilder() {
     const R = S.R;
     if (S.legsCode !== R.c.code || !S.legs) { S.legsCode = R.c.code; preset(S.ts.score >= 0.15 ? 'bullput' : S.ts.score <= -0.15 ? 'bearcall' : 'condor'); }
     const half = 4 * R.dist.s * R.F, ks = R.rows.filter(r => Math.abs(r.k - R.F) <= Math.max(half, 1500)).map(r => r.k);
     $('legs').innerHTML = S.legs.map((l, i) => {
-      const r = rowAt(l.k), prem = r ? (l.type === 'C' ? r.cp : r.pp) : NaN;
+      const r = rowAt(l.k), prem = legPx(r, l);
       const kOpts = (ks.includes(l.k) ? ks : [...ks, l.k].sort((a, b) => a - b)).map(k => `<option value="${k}" ${k === l.k ? 'selected' : ''}>${f0(k)}</option>`).join('');
       return `<div class="leg ${l.side}" data-i="${i}">
         <select class="side" data-f="side"><option value="S" ${l.side === 'S' ? 'selected' : ''}>賣出</option><option value="B" ${l.side === 'B' ? 'selected' : ''}>買進</option></select>
         <select class="typ" data-f="type"><option value="P" ${l.type === 'P' ? 'selected' : ''}>Put</option><option value="C" ${l.type === 'C' ? 'selected' : ''}>Call</option></select>
         <select class="kk" data-f="k">${kOpts}</select>
         <input class="qq" data-f="qty" type="number" min="1" max="50" value="${l.qty}" inputmode="numeric">
-        <span class="pm">權利金 ${f0(prem, 1)}</span>
+        <span class="pm">${l.side === 'S' ? '賣價' : '買價'} ${f0(prem, 1)}</span>
         <button class="del" data-del="${i}" title="刪除">✕</button></div>`;
     }).join('') || '<p class="muted">按上方範本或「新增一隻腳」開始組合策略。</p>';
     if (!S.legs.length) { $('bPayoff').innerHTML = ''; $('bStats').innerHTML = ''; renderReview(null); return; }
-    const legs = S.legs.map(l => { const r = rowAt(l.k); return { type: l.type, k: l.k, prem: r ? (l.type === 'C' ? r.cp : r.pp) : 0, qty: (l.side === 'S' ? -1 : 1) * l.qty }; });
+    const legs = S.legs.map(l => { const r = rowAt(l.k); return { type: l.type, k: l.k, prem: r ? legPx(r, l) : 0, qty: (l.side === 'S' ? -1 : 1) * l.qty }; });
     const pnl = x => legs.reduce((a, l) => a + l.qty * ((l.type === 'C' ? Math.max(x - l.k, 0) : Math.max(l.k - x, 0)) - l.prem), 0);
     const sumP = (dist, f) => dist.p.reduce((a, v, j) => a + v * f(dist.S[j]), 0);
     const winM = sumP(R.dist, x => pnl(x) > 0 ? 1 : 0), winK = sumP(R.mkt, x => pnl(x) > 0 ? 1 : 0), ev = sumP(R.dist, pnl);
@@ -852,7 +871,7 @@
     return out.length > legs.length ? fitLoss(out, viewNow().loss) : null;
   }
   function quick(ls) {   // 組合摘要，供比較
-    const R = S.R, L = ls.map(l => { const r = rowAt(l.k); return { type: l.type, k: l.k, prem: l.type === 'C' ? r.cp : r.pp, qty: (l.side === 'S' ? -1 : 1) * l.qty }; });
+    const R = S.R, L = ls.map(l => { const r = rowAt(l.k); return { type: l.type, k: l.k, prem: legPx(r, l), qty: (l.side === 'S' ? -1 : 1) * l.qty }; });
     const p = x => L.reduce((a, l) => a + l.qty * ((l.type === 'C' ? Math.max(x - l.k, 0) : Math.max(l.k - x, 0)) - l.prem), 0), v = [0, ...L.map(l => l.k), R.F * 3].map(p), cn = L.filter(l => l.type === 'C').reduce((a, l) => a + l.qty, 0), m = marginFor(L);
     return { maxP: cn > 0 ? Infinity : Math.max(...v), maxL: cn < 0 ? -Infinity : Math.min(...v), win: R.mkt.p.reduce((a, q, j) => a + (p(R.mkt.S[j]) > 0 ? q : 0), 0), cr: -L.reduce((a, l) => a + l.qty * l.prem, 0), init: m ? m.init : NaN };
   }
@@ -1041,8 +1060,8 @@
     let strat = pref === 'put' ? `<p>技術面偏多（${sgnTxt(sc * 100)}），<b>主策略：賣出價外 Put（或牛市價差）</b>，利用下檔支撐收權利金；不建議逆勢裸賣近價 Call。</p>`
       : pref === 'call' ? `<p>技術面偏空（${sgnTxt(sc * 100)}），<b>主策略：賣出價外 Call（或熊市價差）</b>，利用上檔壓力收權利金；不建議逆勢裸賣近價 Put。</p>`
       : `<p>技術面中性（${sgnTxt(sc * 100)}），<b>主策略：區間收租（勒式 / 鐵兀鷹）</b>，兩側皆設停損。</p>`;
-    strat += sp ? `<p>• Sell Put <b>${f0(sp.k)}</b>：權利金 ${f0(sp.pp, 1)}，模型${winName} <b>${pct(sp.spW)}</b>（市場 ${pct(sp.spM)}），期望值 ${sgnTxt(sp.spEV, 1)} 點${R.sup[0] ? (sp.k - adj <= R.sup[0].p ? '，位於第一支撐之下 ✓' : '，<span class="down">仍在第一支撐之上，留意跌破風險</span>') : ''}。</p>` : `<p>• Sell Put：門檻 ${tgt} 下無合適履約價。</p>`;
-    strat += scc ? `<p>• Sell Call <b>${f0(scc.k)}</b>：權利金 ${f0(scc.cp, 1)}，模型${winName} <b>${pct(scc.scW)}</b>（市場 ${pct(scc.scM)}），期望值 ${sgnTxt(scc.scEV, 1)} 點${R.res[0] ? (scc.k - adj >= R.res[0].p ? '，位於第一壓力之上 ✓' : '，<span class="up">仍在第一壓力之下，留意突破風險</span>') : ''}。</p>` : `<p>• Sell Call：門檻 ${tgt} 下無合適履約價。</p>`;
+    strat += sp ? `<p>• Sell Put <b>${f0(sp.k)}</b>：可收權利金 ${f0(sp.ps, 1)}（委買價），模型${winName} <b>${pct(sp.spW)}</b>（市場 ${pct(sp.spM)}），期望值 ${sgnTxt(sp.spEV, 1)} 點${R.sup[0] ? (sp.k - adj <= R.sup[0].p ? '，位於第一支撐之下 ✓' : '，<span class="down">仍在第一支撐之上，留意跌破風險</span>') : ''}。</p>` : `<p>• Sell Put：門檻 ${tgt} 下無合適履約價。</p>`;
+    strat += scc ? `<p>• Sell Call <b>${f0(scc.k)}</b>：可收權利金 ${f0(scc.cs, 1)}（委買價），模型${winName} <b>${pct(scc.scW)}</b>（市場 ${pct(scc.scM)}），期望值 ${sgnTxt(scc.scEV, 1)} 點${R.res[0] ? (scc.k - adj >= R.res[0].p ? '，位於第一壓力之上 ✓' : '，<span class="up">仍在第一壓力之下，留意突破風險</span>') : ''}。</p>` : `<p>• Sell Call：門檻 ${tgt} 下無合適履約價。</p>`;
     if (ic) strat += `<p>• 雙賣 ${f0(ic.put.k)}P / ${f0(ic.call.k)}C：收 ${f0(ic.credit, 1)} 點，兩側同時${R.def === 'otm' ? '不被履約' : '獲利'} <b>${pct(ic.win)}</b>，建議加買外側成鐵兀鷹鎖住最大虧損。</p>`;
     if ((sp && !R.spEVok) || (scc && !R.scEVok)) strat += `<p class="warn">⚠ 模型估計波動（${pct(R.sigA)}）高於市場隱含（${pct(R.sm.atm)}）：勝率高不等於划算，建議降低口數或改價差單。</p>`;
     strat += `<p><b>風險控管</b>：① 虧損達權利金 2～3 倍或指數有效跌破/突破關鍵價即停損；② ${daysLeft(R.c.expiry) <= 3 ? leftTxt(R.c.expiry) + '，Gamma 風險極高，部位宜小' : leftTxt(R.c.expiry) + '，可分批建倉並隨指數調整'}；③ 保證金使用率建議 < 30～40%；④ 最後結算價＝到期日 13:00～13:30 加權指數簡單平均，最後半小時的大單可能影響結算，留意前一晚美股與重大事件。</p>`;
@@ -1057,7 +1076,7 @@
       <h4>結算基準</h4><p>依期交所臺指選擇權契約規格：交易標的為臺灣證券交易所發行量加權股價指數，歐式、每點 50 元、現金結算；最後結算價＝到期日證交所收盤前 30 分鐘（13:00～13:30）指數之簡單算術平均。到期契約最後交易日交易至 13:30；到期日遇休市順延至次一營業日。剩餘交易日依證交所官方休市表計算。</p>
       <h4>保證金</h4><p>依期交所「指數選擇權保證金計收方式」與每日公告之 A／B／C 值：賣出單一部位＝權利金市值＋MAX(A值−價外值, B值)，價外值以加權指數計算；Call 空頭價差／Put 多頭價差（貸方價差）＝履約價差×50；Call 多頭價差／Put 空頭價差（借方價差）免保證金；賣出勒式／跨式＝MAX(Call 保證金, Put 保證金)＋保證金較低方之權利金市值＋C值（適用自然人等身分）；買進部位免保證金。自訂策略會自動配對成最省保證金的合法組合；鐵兀鷹視為兩組貸方價差。報酬率＝淨收權利金÷原始保證金。實際金額以期貨商計收為準。</p>
       <h4>Greeks</h4><p>以 Black-76 模型、各履約價隱含波動率、選定契約遠期價與剩餘交易日計算：Delta＝指數每漲 1 點的權利金變化；Theta＝每過一個交易日的時間價值變化（賣方為正收入）；Gamma＝指數每漲 100 點 Delta 的變化；Vega＝隱含波動率每上升 1% 的權利金變化。部位數值已乘上口數與買賣方向。</p>
-      <h4>勝率</h4><p>勝率皆以「到期結算的加權指數」計算。賣方「含權利金」勝率＝到期未越過損益兩平點的機率；「到期價外」＝不被履約機率；買方勝率＝越過損益兩平點的機率。市場隱含勝率以各履約價隱含波動率（波動率微笑）用 Black-76 反推。權利金採期交所結算價。</p>
+      <h4>勝率</h4><p>勝率皆以「到期結算的加權指數」計算。賣方「含權利金」勝率＝到期未越過損益兩平點的機率；「到期價外」＝不被履約機率；買方勝率＝越過損益兩平點的機率。市場隱含勝率以各履約價隱含波動率（波動率微笑）用 Black-76 反推。權利金貼近市場成交價：收盤委買、委賣都有且價差合理時用中價（T 字報價顯示的價格）；賣方勝率與期望值以委買價（實際賣得到的價格）、買方以委賣價計算；價差過大或缺報價時改用期交所結算價，再沒有才用模型估價（T 字中以灰色／斜體標示）。</p>
       <h4>名詞解釋</h4><ul>
         <li><b>勝率（含權利金）</b>：到期結算時，這筆交易不賠錢的機率。賣方以「結算價沒越過損益兩平點」為勝。</li>
         <li><b>勝率（到期價外）</b>：到期時不被履約的機率，沒有把收到的權利金算進去，數字會比含權利金略低。</li>
