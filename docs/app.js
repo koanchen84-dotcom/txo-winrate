@@ -122,13 +122,14 @@
     const sm = M.smile(strikes, F, T);
     const hvA = ind.hv20[L] * Math.sqrt(252), hv60A = ind.hvAt(L, 60) * Math.sqrt(252), pkA = ind.parkVol(L, 20) * Math.sqrt(252);
     const wS = Math.min(1, 20 / n), hvUse = hv60A > 0 ? wS * hvA + (1 - wS) * hv60A : hvA;
-    // 波動率＝ATM IV 50% ＋ 校正後 HV 50%。
+    // 波動率＝ATM IV 75% ＋ 校正後 HV 25%，並限制在 IV 的 0.9～1.15 倍之間（IV 是市場對未來波動的共識，通常比歷史波動更準；HV 只用來微調）。
     // 不採用 Parkinson 高低價波動：只含日盤高低、不含夜盤跳空，回測低估實際波動約 1.8 倍。
     // HV 乘上「歷史預估誤差校正係數」cal.c（過去一年 HV 對實際 n 日波動的 RMS 誤差）。
     const cal = hvCalib(Math.min(20, Math.max(1, Math.round(n))));
     const hvCal = hvUse * cal.c;
-    const ws = [[sm.atm, 0.5], [hvCal, 0.5]].filter(x => x[0] > 0);
-    const sigA = ws.reduce((s, x) => s + x[0] * x[1], 0) / ws.reduce((s, x) => s + x[1], 0);
+    const IVW = 0.75, IV_LO = 0.9, IV_HI = 1.15;
+    let sigA = sm.atm > 0 ? (hvCal > 0 ? IVW * sm.atm + (1 - IVW) * hvCal : sm.atm) : hvCal;
+    if (sm.atm > 0) sigA = Math.min(IV_HI * sm.atm, Math.max(IV_LO * sm.atm, sigA));
     const dist = M.buildDistribution({ F, n, sigD: sigA / Math.sqrt(252), score: S.ts.score, ind });
     const sigK = k => { const v = sm.at(k); return v > 0 ? v : (sm.atm > 0 ? sm.atm : sigA); };
     const mkt = M.marketDist(F, T, sm, dist.S, sigA);   // 市場隱含分布（含波動率微笑 skew 修正）
@@ -424,7 +425,7 @@
     const vmax = Math.max(R.sm.atm || 0, R.hvA, R.hv60A, R.pkA, 0.1) * 1.1;
     const vb = (name, v, col) => `<div class="vbar"><div class="h"><span>${name}</span><b>${pct(v)}</b></div><div class="t"><i style="width:${(v / vmax * 100).toFixed(1)}%;background:${col}"></i></div></div>`;
     const ivhv = R.sm.atm - R.hvA;
-    $('volViz').innerHTML = vb('ATM 隱含波動率 IV', R.sm.atm, 'var(--accent)') + vb('歷史波動 HV20', R.hvA, 'var(--accent2)') + vb('歷史波動 HV60', R.hv60A, '#6b8fd6') + vb('校正後 HV（模型採用）', R.hvCal, '#8a7bd1') + vb('日盤高低價波動（僅參考）', R.pkA, '#4b5263') +
+    $('volViz').innerHTML = vb('ATM 隱含波動率 IV', R.sm.atm, 'var(--accent)') + vb('歷史波動 HV20', R.hvA, 'var(--accent2)') + vb('歷史波動 HV60', R.hv60A, '#6b8fd6') + vb('校正後 HV', R.hvCal, '#8a7bd1') + vb('模型採用（IV 75%＋HV 25%）', R.sigA, '#d18a3b') + vb('日盤高低價波動（僅參考）', R.pkA, '#4b5263') +
       `<div class="vtag">${!(R.sm.atm > 0) ? '無法取得隱含波動率' : ivhv > 0.03 ? '🟠 IV 高於實際波動 → <b>權利金偏貴，有利賣方</b>' : ivhv < -0.03 ? '🔵 IV 低於實際波動 → <b>權利金偏便宜，賣方需謹慎</b>' : '⚪ IV 與實際波動接近，定價合理'}</div>`;
     // 價位階梯：統一換算成「加權指數點位」（TXO 結算標的）。期貨波段高低點 − 當日期現貨基差；選擇權履約價本身即指數點位
     const ix = indexRef(R), c = ix.now, lv = [];
@@ -665,10 +666,11 @@
       const k1 = def ? 'shD' : 'sh', k2 = def ? 'soD' : 'so';
       h += `<tr class="rkh"><td colspan="5">${c.expiry.slice(5).replace('-', '/')}（週${weekday(c.expiry)}・${c.kind}）剩 ${R.n} 個交易日・模型波動 ${pct(R.sigA, 0)}／市場 IV ${pct(R.sm.atm, 0)}・試算 ${f0(r.n)} 種組合</td></tr>` + row('Sharpe 最佳', r[k1], c.code, k1) + row('Sortino 最佳', r[k2], c.code, k2);
     }
-    const hiVol = S.rank.filter(x => x.R.sm.atm > 0 && x.R.sigA > 1.15 * x.R.sm.atm).length, loVol = S.rank.filter(x => x.R.sm.atm > 0 && x.R.sigA < 0.87 * x.R.sm.atm).length;
-    const vnote = hiVol > S.rank.length / 2 ? '<p class="warn">⚠ 目前模型波動率明顯高於市場隱含波動率（IV），所以排序會偏向「買進」價外選擇權；這只代表模型認為市場低估了波動，不是確定的優勢。</p>'
+    const hiVol = S.rank.filter(x => x.R.sm.atm > 0 && x.R.sigA > 1.1 * x.R.sm.atm).length, loVol = S.rank.filter(x => x.R.sm.atm > 0 && x.R.sigA < 0.92 * x.R.sm.atm).length;
+    const vnote = hiVol > S.rank.length / 2 ? '<p class="warn">⚠ 目前模型波動率明顯高於市場隱含波動率（IV）（模型最多只採用 IV 的 1.15 倍），所以排序會偏向「買進」價外選擇權；這只代表模型認為市場低估了波動，不是確定的優勢。</p>'
       : loVol > S.rank.length / 2 ? '<p class="warn">⚠ 目前模型波動率明顯低於市場隱含波動率（IV），所以排序會偏向「賣出」選擇權；這只代表模型認為市場高估了波動，極端行情時賣方可能大賠。</p>' : '';
-    el.innerHTML = vnote + `<div class="table-wrap"><table class="cmp rk"><thead><tr><th>組合</th><th>比率</th><th>模型期望值</th><th>模型勝率</th><th>最多賠</th></tr></thead><tbody>${h}</tbody></table></div>`;
+    const snote = '<p class="muted">💡 Sortino 只懲罰虧損的波動，「買進價外」最多只賠權利金，所以 Sortino 常會選到勝率很低的買方；想穩定收租請看 Sharpe 或切到「虧損有上限」。另外市場對價外 Call 的定價通常比價外 Put 便宜（波動率微笑），模型用單一波動率，也會讓價外 Call 看起來偏便宜。</p>';
+    el.innerHTML = vnote + snote + `<div class="table-wrap"><table class="cmp rk"><thead><tr><th>組合</th><th>比率</th><th>模型期望值</th><th>模型勝率</th><th>最多賠</th></tr></thead><tbody>${h}</tbody></table></div>`;
   }
   function renderStrat() {
     const R = S.R, pref = S.ts.score >= 0.15 ? 'sp' : S.ts.score <= -0.15 ? 'sc' : 'ic';
@@ -1025,7 +1027,7 @@
     const tech = sec('① 趨勢結構', `<p>${alignTxt}。MA5 ${f0(ma('ma5'))}、MA20 ${f0(ma('ma20'))}、MA60 ${f0(ma('ma60'))}、MA120 ${f0(ma('ma120'))}。</p><p>相對 MA20 乖離 <span class="${cls(bias20)}">${sgnTxt(bias20, 2)}%</span>、MA60 乖離 <span class="${cls(bias60)}">${sgnTxt(bias60, 2)}%</span>；MA20 近 5 日${slope20 > 0 ? '<b class="up">上揚</b>' : '<b class="down">下彎</b>'} ${sgnTxt(slope20)} 點。${Math.abs(bias20) > 5 ? '乖離已大，易有回歸均線的修正。' : ''}</p>`) +
       sec('② 動能指標', `<p><b>MACD</b>：DIF ${f0(ind.dif[L], 1)}、DEA ${f0(ind.dea[L], 1)}，柱狀 ${f0(h0, 1)}（${h0 >= 0 ? '紅' : '綠'}柱${Math.abs(h0) > Math.abs(h1) ? '放大' : '收斂'}）${crossM}。${ind.dif[L] > 0 ? 'DIF 在零軸上，中期動能偏多。' : 'DIF 在零軸下，中期動能偏空。'}</p><p><b>RSI</b> ${f0(r, 1)}，${rsiTxt}。<b>KD</b> ${f0(K, 1)}/${f0(D, 1)}，${kdCross}${K > 80 ? '，高檔鈍化' : K < 20 ? '，低檔鈍化' : ''}。</p><p><b>布林</b>：上軌 ${f0(ind.bbU[L])}、下軌 ${f0(ind.bbL[L])}，%B ${f0(ts.pb, 2)}；帶寬 ${f0(bw, 1)}%（60 日均 ${f0(bwAvg, 1)}%），${bw < bwAvg * 0.8 ? '<b>收斂醞釀表態</b>' : bw > bwAvg * 1.2 ? '擴張、高波動階段' : '正常'}。</p>`) +
       sec('③ 價量結構', `<p>當日：${quad(dp1, doi1)}（全月份未平倉 ${sgnTxt(doi1)} 口）${vr < 0.8 ? '，<b>但量縮（' + vr.toFixed(2) + ' 倍均量），訊號打折</b>' : vr > 1.3 ? '，爆量（' + vr.toFixed(2) + ' 倍），訊號可信度高' : ''}。</p><p>近 5 日：指數 ${sgnTxt(dp5)} 點、未平倉 ${sgnTxt(doi5)} 口 → ${quad(dp5, doi5)}。</p><p>5 日/20 日均量比 ${(ind.volMA5[L] / ind.volMA20[L]).toFixed(2)}，${ind.volMA5[L] > ind.volMA20[L] * 1.15 ? '量能放大' : ind.volMA5[L] < ind.volMA20[L] * 0.85 ? '量能萎縮、觀望' : '量能持平'}。</p>`) +
-      sec('④ 波動率', `<p>HV20 ${pct(R.hvA)}、HV60 ${pct(R.hv60A)}；ATM IV <b>${pct(R.sm.atm)}</b>。${volRegime}。</p><p>模型綜合波動 ${pct(R.sigA)}＝IV 50%＋校正後 HV 50%（HV ${pct(R.hvUse)} × 回測校正係數 ${R.cal.c.toFixed(2)} = ${pct(R.hvCal)}；天期 >20 日逐步改用 HV60），到期 1σ 約 <b>±${f0(d.s * R.F)} 點</b>。</p>`);
+      sec('④ 波動率', `<p>HV20 ${pct(R.hvA)}、HV60 ${pct(R.hv60A)}；ATM IV <b>${pct(R.sm.atm)}</b>。${volRegime}。</p><p>模型綜合波動 ${pct(R.sigA)}＝IV 75%＋校正後 HV 25%，並限制在 IV 的 0.9～1.15 倍（HV ${pct(R.hvUse)} × 回測校正係數 ${R.cal.c.toFixed(2)} = ${pct(R.hvCal)}；天期 >20 日逐步改用 HV60），到期 1σ 約 <b>±${f0(d.s * R.F)} 點</b>。</p>`);
     const chip = sec('⑤ 籌碼解讀', `<ul>
         ${ff ? `<li>外資台指期淨未平倉 <b class="${cls(ff.netOI)}">${sgnTxt(ff.netOI)}</b> 口，當日 <span class="${cls(ff.netTrade)}">${sgnTxt(ff.netTrade)}</span>${ff.netOI < -30000 ? '（大量淨空單，部分為現貨避險，仍壓抑上檔）' : ff.netOI > 30000 ? '（淨多單偏高，對盤勢有支撐）' : ''}。</li>` : ''}
         ${fo ? `<li>外資選擇權 Call 淨 ${sgnTxt(fo.callNetVal / 1e5, 1)} 億、Put 淨 ${sgnTxt(fo.putNetVal / 1e5, 1)} 億 → ${fo.callNetVal - fo.putNetVal > 0 ? '<span class="up">偏多</span>' : '<span class="down">偏空</span>'}。</li>` : ''}
@@ -1051,7 +1053,7 @@
     $('methodText').innerHTML = `
       <h4>資料</h4><p>台指期（TX）近 13 個月日資料取自期交所「期貨每日交易行情下載」，以每日成交量最大的單月契約串成連續月。<b>K 線、均線、指標、支撐壓力皆用實際成交價</b>（與看盤軟體一致）；報酬率與波動率統計則用換月回溯調整價，避免換月價差被誤判為漲跌。漲跌＝收盤 − 同契約前一日結算價（與期交所公告一致）。選擇權行情、官方 Delta 與到期日、P/C 比、三大法人、大額交易人來自期交所 OpenAPI；加權指數來自證交所 OpenAPI。</p>
       <h4>技術綜合分數</h4><p>均線趨勢 25%、MACD 15%、RSI 10%、KD 10%、布林位置 10%、價量/未平倉（全月份）15%、籌碼 15%。RSI/布林在極端區轉為均值回歸訊號。</p>
-      <h4>到期價格分布</h4><p>遠期價以買賣權平價推得；波動率＝ATM IV 50%＋校正後 HV 50%（HV 乘上過去一年「實際波動 ÷ HV 預估」的 RMS 校正係數，上限 1.5；日盤高低價波動因不含夜盤跳空、回測低估約 1.8 倍，不納入）；市場隱含分布由平滑後的波動率微笑以含 skew 修正的數位選擇權公式推得；分布＝常態 55%（依技術分數漂移最多 ±0.35σ）＋歷史波動標準化報酬 45%（保留台股肥尾與偏態）。</p>
+      <h4>到期價格分布</h4><p>遠期價以買賣權平價推得；波動率＝ATM IV 75%＋校正後 HV 25%，並限制在 IV 的 0.9～1.15 倍之間（IV 反映市場對未來的共識，通常比歷史波動準；HV 乘上過去一年「實際波動 ÷ HV 預估」的 RMS 校正係數，上限 1.5；日盤高低價波動因不含夜盤跳空、回測低估約 1.8 倍，不納入）；市場隱含分布由平滑後的波動率微笑以含 skew 修正的數位選擇權公式推得；分布＝常態 55%（依技術分數漂移最多 ±0.35σ）＋歷史波動標準化報酬 45%（保留台股肥尾與偏態）。</p>
       <h4>結算基準</h4><p>依期交所臺指選擇權契約規格：交易標的為臺灣證券交易所發行量加權股價指數，歐式、每點 50 元、現金結算；最後結算價＝到期日證交所收盤前 30 分鐘（13:00～13:30）指數之簡單算術平均。到期契約最後交易日交易至 13:30；到期日遇休市順延至次一營業日。剩餘交易日依證交所官方休市表計算。</p>
       <h4>保證金</h4><p>依期交所「指數選擇權保證金計收方式」與每日公告之 A／B／C 值：賣出單一部位＝權利金市值＋MAX(A值−價外值, B值)，價外值以加權指數計算；Call 空頭價差／Put 多頭價差（貸方價差）＝履約價差×50；Call 多頭價差／Put 空頭價差（借方價差）免保證金；賣出勒式／跨式＝MAX(Call 保證金, Put 保證金)＋保證金較低方之權利金市值＋C值（適用自然人等身分）；買進部位免保證金。自訂策略會自動配對成最省保證金的合法組合；鐵兀鷹視為兩組貸方價差。報酬率＝淨收權利金÷原始保證金。實際金額以期貨商計收為準。</p>
       <h4>Greeks</h4><p>以 Black-76 模型、各履約價隱含波動率、選定契約遠期價與剩餘交易日計算：Delta＝指數每漲 1 點的權利金變化；Theta＝每過一個交易日的時間價值變化（賣方為正收入）；Gamma＝指數每漲 100 點 Delta 的變化；Vega＝隱含波動率每上升 1% 的權利金變化。部位數值已乘上口數與買賣方向。</p>
