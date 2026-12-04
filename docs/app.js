@@ -110,8 +110,8 @@
   });
 
   // ---------- 主計算 ----------
-  function compute() {
-    const c = S.opts.list.find(x => x.code === S.code) || S.opts.list[0];
+  function compute(code = S.code) {
+    const c = S.opts.list.find(x => x.code === code) || S.opts.list[0];
     const bars = S.bars, ind = S.ind, L = bars.length - 1;
     const dataDate = S.opts.dataDate || bars[L].date;
     // 盤中即時模式（本機版）：權利金改用即時委買賣中價、剩餘時間扣掉今天已過的盤中時間
@@ -217,6 +217,7 @@
       Charts.drawOI($('chartOI'), R.c.strikes.filter(s => s.k >= lo && s.k <= hi), R.F, {
         maxPain: R.maxPain, callWall: R.callWall && R.callWall.k, callWallOI: R.callWall && R.callWall.C.oi, putWall: R.putWall && R.putWall.k, putWallOI: R.putWall && R.putWall.P.oi });
     }
+    if (S.tab === 'strat') renderRank();
     if (S.tab === 'strat') Charts.drawDist($('chartDist'), R.dist, R.mkt, { sp: R.spC && R.spC.k, sc: R.scC && R.scC.k });
     if (S.tab === 'chain') { const a = document.querySelector('#chain tr.atm'), w = document.querySelector('.table-wrap'); if (a && !S.scrolled) { w.scrollTop = a.offsetTop - w.clientHeight / 2; S.scrolled = true; } }
   }
@@ -602,6 +603,73 @@
   }
 
   // ---------- 策略 ----------
+  // ---------- 各到期日最佳風險調整報酬（Sharpe / Sortino）----------
+  // 以技術模型的到期分布計算每個候選組合到期損益的期望值、標準差與下檔標準差（目標 0）。
+  // Sharpe = 期望值 ÷ 標準差；Sortino = 期望值 ÷ 下檔標準差。都是「單筆持有到期」的比率，不年化。
+  const RK_COST = 1;   // 每口成本估計（點）：手續費＋期交稅，持有到期結算不再另計
+  function riskRank(R) {
+    const d = R.dist, X = d.S, p = d.p, G = X.length, lo = d.quant(0.025), hi = d.quant(0.975);
+    // 只用價外、收盤時有委買與委賣報價的履約價：賣出以委買價、買進以委賣價成交（結算價在冷門或深價內履約價常互相不一致，會算出假的套利）
+    const legs = [];
+    for (const r of R.rows) for (const t of ['C', 'P']) {
+      const q = r.s[t]; if (!q || (t === 'C' ? r.k < R.F : r.k > R.F) || r.k < lo || r.k > hi) continue;
+      if (!(q.bid >= 1 && q.ask >= q.bid && q.ask - q.bid <= Math.max(5, 0.3 * (q.bid + q.ask) / 2))) continue;
+      const v = new Float64Array(G); for (let j = 0; j < G; j++) v[j] = t === 'C' ? Math.max(X[j] - r.k, 0) : Math.max(r.k - X[j], 0);
+      legs.push({ t, k: r.k, bid: q.bid, ask: q.ask, v });
+    }
+    const px = (l, q) => q < 0 ? l.bid : l.ask;
+    const at = (t, k) => legs.find(l => l.t === t && l.k === k);
+    const stat = parts => {
+      const c = parts.reduce((a, [l, q]) => a + RK_COST * Math.abs(q) + q * px(l, q), 0); let e = 0, e2 = 0, dn = 0, win = 0;
+      for (let j = 0; j < G; j++) { let x = -c; for (const [l, q] of parts) x += q * l.v[j]; const pj = p[j]; e += pj * x; e2 += pj * x * x; if (x < 0) dn += pj * x * x; else if (x > 0) win += pj; }
+      const sd = Math.sqrt(Math.max(e2 - e * e, 0)), dd = Math.sqrt(dn);
+      return { e, sd, dd, win, sh: sd > 1e-9 ? e / sd : NaN, so: dd > 1e-6 ? e / dd : NaN };
+    };
+    const all = [], mk = (name, parts) => { const s = { name, parts, ...stat(parts) }; all.push(s); return s; };
+    const P = legs.filter(l => l.t === 'P'), C = legs.filter(l => l.t === 'C'), W = [100, 200, 300, 500, 1000];
+    const shortP = P.map(l => mk('賣 Put', [[l, -1]])), shortC = C.map(l => mk('賣 Call', [[l, -1]]));
+    P.forEach(l => mk('買 Put', [[l, 1]])); C.forEach(l => mk('買 Call', [[l, 1]]));
+    const bullPut = [], bearCall = [];
+    for (const l of P) for (const w of W) { const b = at('P', l.k - w); if (b) { bullPut.push(mk('牛市賣權價差', [[l, -1], [b, 1]])); mk('熊市賣權價差', [[l, 1], [b, -1]]); } }
+    for (const l of C) for (const w of W) { const b = at('C', l.k + w); if (b) { bearCall.push(mk('熊市買權價差', [[l, -1], [b, 1]])); mk('牛市買權價差', [[l, 1], [b, -1]]); } }
+    const top = (a, n) => a.filter(s => isFinite(s.so)).sort((x, y) => y.so - x.so).slice(0, n);
+    for (const a of top(bullPut, 10)) for (const b of top(bearCall, 10)) if (a.parts[0][0].k < b.parts[0][0].k) mk('鐵兀鷹', [...a.parts, ...b.parts]);
+    for (const a of top(shortP, 10)) for (const b of top(shortC, 10)) if (a.parts[0][0].k < b.parts[0][0].k) mk('賣勒式', [...a.parts, ...b.parts]);
+    // 最大虧損（點，含成本）：淨賣出 Call 時無上限
+    const maxLoss = s => {
+      const L = s.parts, c = L.reduce((a, [l, q]) => a + RK_COST * Math.abs(q) + q * px(l, q), 0);
+      if (L.reduce((a, [l, q]) => a + (l.t === 'C' ? q : 0), 0) < 0) return -Infinity;
+      const f = x => L.reduce((a, [l, q]) => a + q * (l.t === 'C' ? Math.max(x - l.k, 0) : Math.max(l.k - x, 0)), 0) - c;
+      return Math.min(...[0, ...L.map(x => x[0].k), R.F * 3].map(f));
+    };
+    // 同一組合在市場隱含分布下的期望值（市場定價下應接近 0，用來看優勢是否只來自模型與市場的看法差異）
+    const mktEV = s => { const c = s.parts.reduce((a, [l, q]) => a + RK_COST * Math.abs(q) + q * px(l, q), 0); return R.mkt.p.reduce((a, q, j) => { const x = R.mkt.S[j]; return a + q * (s.parts.reduce((b, [l, n]) => b + n * (l.t === 'C' ? Math.max(x - l.k, 0) : Math.max(l.k - x, 0)), 0) - c); }, 0); };
+    const ok = all.filter(s => s.e > 0 && isFinite(s.sh) && isFinite(s.so));
+    ok.forEach(s => { s.maxL = maxLoss(s); });
+    const best = (key, def) => { const a = ok.filter(s => !def || s.maxL > -Infinity).sort((x, y) => y[key] - x[key])[0]; if (a && a.mEV === undefined) a.mEV = mktEV(a); return a || null; };
+    return { n: all.length, legs: legs.length, sh: best('sh'), so: best('so'), shD: best('sh', true), soD: best('so', true) };
+  }
+  function renderRank() {
+    const el = $('rankBody'); if (!el || !S.R) return;
+    const key = [S.opts.dataDate, S.R.def, S.ts.score, S.R.live ? Math.floor(Date.now() / 60000) : 0].join('|');
+    if (S.rankKey !== key) {
+      S.rankKey = key; S.rank = [];
+      for (const c of S.opts.list.slice(0, 8)) { try { const R = c.code === S.R.c.code ? S.R : compute(c.code); S.rank.push({ c, R, r: riskRank(R) }); } catch (e) { console.error(e); } }
+    }
+    const def = !!S.rankDef, txt = s => s.parts.map(([l, q]) => `${q < 0 ? '賣' : '買'} ${f0(l.k)}${l.t}`).join('、');
+    const loss = s => s.maxL === -Infinity ? '<span class="down">無上限</span>' : f0(-s.maxL, 1);
+    const row = (lab, s, code, key) => s ? `<tr><td><b>${lab}｜${s.name}</b><small>${txt(s)}</small><button class="btn sm" data-rk="${code}|${key}">載入</button></td><td><b>${(key.startsWith('sh') ? s.sh : s.so).toFixed(2)}</b></td><td class="up">+${f0(s.e, 1)}<small>市場 ${sgnTxt(s.mEV, 1)}</small></td><td>${pct(s.win, 0)}</td><td>${loss(s)}</td></tr>`
+      : `<tr><td colspan="5" class="muted">${lab}：沒有模型期望值為正的組合</td></tr>`;
+    let h = '';
+    for (const { c, R, r } of S.rank) {
+      const k1 = def ? 'shD' : 'sh', k2 = def ? 'soD' : 'so';
+      h += `<tr class="rkh"><td colspan="5">${c.expiry.slice(5).replace('-', '/')}（週${weekday(c.expiry)}・${c.kind}）剩 ${R.n} 個交易日・模型波動 ${pct(R.sigA, 0)}／市場 IV ${pct(R.sm.atm, 0)}・試算 ${f0(r.n)} 種組合</td></tr>` + row('Sharpe 最佳', r[k1], c.code, k1) + row('Sortino 最佳', r[k2], c.code, k2);
+    }
+    const hiVol = S.rank.filter(x => x.R.sm.atm > 0 && x.R.sigA > 1.15 * x.R.sm.atm).length, loVol = S.rank.filter(x => x.R.sm.atm > 0 && x.R.sigA < 0.87 * x.R.sm.atm).length;
+    const vnote = hiVol > S.rank.length / 2 ? '<p class="warn">⚠ 目前模型波動率明顯高於市場隱含波動率（IV），所以排序會偏向「買進」價外選擇權；這只代表模型認為市場低估了波動，不是確定的優勢。</p>'
+      : loVol > S.rank.length / 2 ? '<p class="warn">⚠ 目前模型波動率明顯低於市場隱含波動率（IV），所以排序會偏向「賣出」選擇權；這只代表模型認為市場高估了波動，極端行情時賣方可能大賠。</p>' : '';
+    el.innerHTML = vnote + `<div class="table-wrap"><table class="cmp rk"><thead><tr><th>組合</th><th>比率</th><th>模型期望值</th><th>模型勝率</th><th>最多賠</th></tr></thead><tbody>${h}</tbody></table></div>`;
+  }
   function renderStrat() {
     const R = S.R, pref = S.ts.score >= 0.15 ? 'sp' : S.ts.score <= -0.15 ? 'sc' : 'ic';
     const winName = R.def === 'otm' ? '不被履約' : '獲利機率';
@@ -838,6 +906,14 @@
       ${st('Vega（IV +1%）', `${sgnTxt(g.vega, 1)} 點`, `≈ ${sgnTxt(g.vega * M.MULT)} 元`, cls(g.vega))}
     </div>${parts}`;
   }
+  $('rankSeg').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; S.rankDef = b.dataset.rk === 'def'; $('rankSeg').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); renderRank(); });
+  $('rankBody').addEventListener('click', e => {
+    const b = e.target.closest('[data-rk]'); if (!b) return;
+    const [code, key] = b.dataset.rk.split('|'), it = (S.rank || []).find(x => x.c.code === code), s = it && it.r[key]; if (!s) return;
+    S.code = code; setNote(''); renderChips(); render();
+    S.legsCode = code; S.legs = s.parts.map(([l, q]) => ({ side: q < 0 ? 'S' : 'B', type: l.t, k: l.k, qty: Math.abs(q) })); renderBuilder();
+    $('builder').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
   document.getElementById('presetSeg').addEventListener('click', e => { const b = e.target.closest('button'); if (!b || !S.R) return; preset(b.dataset.p); renderBuilder(); });
   document.getElementById('addLeg').addEventListener('click', () => { if (!S.R) return; S.legs = S.legs || []; S.legs.push({ side: 'S', type: 'P', k: snapK(S.R.F * (1 - S.R.dist.s), -1), qty: 1 }); renderBuilder(); });
   document.getElementById('legs').addEventListener('change', e => {

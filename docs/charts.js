@@ -26,6 +26,17 @@ const Charts = (() => {
       ctx.fillText(fmt(v, digits), x + 4, y);
     }
   }
+  // 橫軸：履約價／指數點位刻度（取整齊的間距，約 6～9 個標籤）
+  function xAxis(ctx, lo, hi, X, y, w) {
+    const span = hi - lo; if (!(span > 0)) return;
+    const step = [50, 100, 200, 250, 500, 1000, 2000, 2500, 5000, 10000].find(s => span / s <= Math.max(4, Math.floor(w / 95))) || 20000;
+    ctx.fillStyle = COL.text; ctx.strokeStyle = COL.grid; ctx.lineWidth = 1; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+    for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) {
+      const x = X(v); if (x < 18 || x > w - 18) continue;
+      ctx.beginPath(); ctx.moveTo(x + .5, y - 13); ctx.lineTo(x + .5, y - 9); ctx.stroke();
+      ctx.fillText(fmt(v), x, y);
+    }
+  }
   function line(ctx, arr, X, Y, color, width = 1.2, dash) {
     ctx.strokeStyle = color; ctx.lineWidth = width; ctx.setLineDash(dash || []); ctx.beginPath(); let st = false;
     arr.forEach((v, i) => { if (!isFinite(v)) return; const x = X(i), y = Y(v); if (!st) { ctx.moveTo(x, y); st = true; } else ctx.lineTo(x, y); });
@@ -117,13 +128,15 @@ const Charts = (() => {
   function drawOI(cv, strikes, F, marks) {
     const { ctx, w, h } = setup(cv);
     if (!strikes.length) return;
-    const top = 20, bot = h - 22, left = 8, right = 8, pw = w - left - right;
+    const top = 30, bot = h - 22, left = 8, right = 8, pw = w - left - right;
     const kLo = strikes[0].k, kHi = strikes[strikes.length - 1].k;
     const X = k => left + (k - kLo) / ((kHi - kLo) || 1) * pw;
     let m = 1; strikes.forEach(s => { m = Math.max(m, s.C ? s.C.oi : 0, s.P ? s.P.oi : 0); });
     const mid = (top + bot) / 2, Yc = v => mid - v / m * (mid - top), Yp = v => mid + v / m * (bot - mid);
     const bw = Math.max(1.5, pw / strikes.length * 0.75);
     ctx.strokeStyle = COL.grid; ctx.beginPath(); ctx.moveTo(left, mid); ctx.lineTo(left + pw, mid); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(left, bot + .5); ctx.lineTo(left + pw, bot + .5); ctx.stroke();
+    xAxis(ctx, kLo, kHi, X, h - 6, w);
     strikes.forEach(s => {
       const x = X(s.k);
       if (s.C) { ctx.fillStyle = COL.call; ctx.fillRect(x - bw / 2, Yc(s.C.oi), bw, mid - Yc(s.C.oi)); }
@@ -131,8 +144,9 @@ const Charts = (() => {
     });
     const vline = (k, col, label, yTxt) => { if (!(k >= kLo && k <= kHi)) return; const x = X(k); ctx.strokeStyle = col; ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.moveTo(x, top); ctx.lineTo(x, bot); ctx.stroke(); ctx.setLineDash([]); ctx.fillStyle = col; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic'; ctx.fillText(label, Math.min(w - 50, Math.max(50, x)), yTxt); };
     vline(F, '#fff', '遠期 ' + fmt(F), 12);
-    if (marks.maxPain) vline(marks.maxPain, COL.purple, '最大痛點 ' + fmt(marks.maxPain), h - 6);
-    ctx.textAlign = 'left'; ctx.fillStyle = COL.call; ctx.fillText('Call 牆 ' + fmt(marks.callWall) + '（' + fmt(marks.callWallOI) + '口）', left, top + 12);
+    // 最大痛點標籤放上方；與遠期標籤太近時換到第二行，避免重疊
+    if (marks.maxPain) vline(marks.maxPain, COL.purple, '最大痛點 ' + fmt(marks.maxPain), Math.abs(X(marks.maxPain) - X(F)) < 110 ? 25 : 12);
+    ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic'; ctx.fillStyle = COL.call; ctx.fillText('Call 牆 ' + fmt(marks.callWall) + '（' + fmt(marks.callWallOI) + '口）', left, top + 10);
     ctx.fillStyle = COL.put; ctx.fillText('Put 牆 ' + fmt(marks.putWall) + '（' + fmt(marks.putWallOI) + '口）', left, bot - 4);
     bindHover(cv, e => {
       const r = cv.getBoundingClientRect(), k = kLo + (e.clientX - r.left - left) / pw * (kHi - kLo);
@@ -144,7 +158,7 @@ const Charts = (() => {
   // ---------- 機率分布 ----------
   function drawDist(cv, dist, mkt, marks) {
     const { ctx, w, h } = setup(cv);
-    const lo = dist.quant(0.002), hi = dist.quant(0.998), top = 16, bot = h - 22, left = 8, pw = w - 16;
+    const lo = dist.quant(0.002), hi = dist.quant(0.998), top = 28, bot = h - 22, left = 8, pw = w - 16;
     const X = S => left + (S - lo) / (hi - lo) * pw;
     const pts = [];
     for (let j = 1; j < dist.S.length - 1; j++) { const S = dist.S[j]; if (S < lo || S > hi) continue; pts.push([S, dist.p[j] / (dist.S[j + 1] - dist.S[j - 1]) * 2]); }
@@ -163,12 +177,14 @@ const Charts = (() => {
       if (fill) { ctx.lineTo(X(arr[arr.length - 1][0]), bot); ctx.lineTo(X(arr[0][0]), bot); ctx.closePath(); ctx.fillStyle = fill; ctx.fill(); }
       else { ctx.strokeStyle = col; ctx.lineWidth = width; ctx.stroke(); }
     };
+    ctx.strokeStyle = COL.grid; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(left, bot + .5); ctx.lineTo(left + pw, bot + .5); ctx.stroke();
+    xAxis(ctx, lo, hi, X, h - 6, w);
     if (pts.length) { poly(pts, null, 0, 'rgba(255,183,43,.13)'); poly(pts, COL.gold, 2); }
     if (mk.length) poly(mk, COL.blue, 1.5);
     const vl = (S, col, label, y) => { if (!(S > lo && S < hi)) return; ctx.strokeStyle = col; ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.moveTo(X(S), top); ctx.lineTo(X(S), bot); ctx.stroke(); ctx.setLineDash([]); ctx.fillStyle = col; ctx.textAlign = 'center'; ctx.fillText(label, Math.min(w - 45, Math.max(45, X(S))), y); };
     vl(dist.F, '#fff', '遠期 ' + fmt(dist.F), 11);
-    if (marks.sp) vl(marks.sp, COL.put, 'SP ' + fmt(marks.sp), h - 5);
-    if (marks.sc) vl(marks.sc, COL.call, 'SC ' + fmt(marks.sc), h - 5);
+    if (marks.sp) vl(marks.sp, COL.put, 'SP ' + fmt(marks.sp), 24);
+    if (marks.sc) vl(marks.sc, COL.call, 'SC ' + fmt(marks.sc), 24);
     bindHover(cv, e => {
       const r = cv.getBoundingClientRect(), S = lo + (e.clientX - r.left - left) / pw * (hi - lo);
       tip(e, `到期價 <b>${fmt(S)}</b><br>模型：收在其下 ${(dist.below(S) * 100).toFixed(1)}%　其上 ${(dist.above(S) * 100).toFixed(1)}%`);

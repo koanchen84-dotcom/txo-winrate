@@ -12,7 +12,7 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon.svg">
 <title>台指選擇權 履約價勝率分析</title>
-<link rel="stylesheet" href="style.css?v=31">
+<link rel="stylesheet" href="style.css?v=32">
 </head>
 <body>
 <header class="appbar">
@@ -84,6 +84,12 @@
   <!-- 策略 -->
   <div class="pane" data-pane="strat">
     <div id="strategies" class="strategies"></div>
+    <div class="card" id="rank">
+      <div class="card-h"><h2>各到期日最佳風險調整報酬</h2><div class="seg sm" id="rankSeg"><button data-rk="all" class="on">全部</button><button data-rk="def">虧損有上限</button></div></div>
+      <p class="note" style="padding:0;margin:0 0 8px">在每個到期日試算單腳、價差、鐵兀鷹、賣勒式等組合，以<b>技術模型</b>的到期分布算出持有到期的損益：<b>Sharpe</b>＝期望值÷標準差，<b>Sortino</b>＝期望值÷下檔標準差（只算虧損的波動）。數字越大代表每承擔一單位風險，模型預期的報酬越高。只用價外、收盤時有委買委賣報價的履約價；賣出以收盤委買價、買進以委賣價計算，並扣每口約 1 點成本（手續費＋期交稅）。單位為點，1 點＝50 元。</p>
+      <div id="rankBody"></div>
+      <p class="note" style="padding:0;margin-top:8px">⚠ 這是模型排序，不是推薦：期望值為正，代表模型的看法和市場價格不同；「市場」欄是同一組合用市場隱含分布算的期望值，通常接近 0 或為負。模型含技術面方向傾向，回測沒有明顯預測力。買進價外選擇權勝率很低，期望值靠少數大賺撐起；賣方組合則常是「小賺多次、偶爾大賠」，Sharpe／Sortino 可能低估極端行情的風險，虧損無上限的組合尤其要小心。</p>
+    </div>
     <div class="card" id="builder">
       <div class="card-h"><h2>自訂策略試算</h2><div class="seg sm" id="presetSeg"><button data-p="bullput">牛市賣權價差</button><button data-p="bearcall">熊市買權價差</button><button data-p="condor">鐵兀鷹</button><button data-p="strangle">賣勒式</button><button data-p="clear">清除</button></div></div>
       <div class="idea">
@@ -146,10 +152,10 @@
 <div id="loading" class="loading"><div class="spinner"></div><p>正在讀取期交所最新資料…</p></div>
 <div id="tooltip" class="tooltip"></div>
 
-<script src="model.js?v=31"></script>
-<script src="charts.js?v=31"></script>
-<script src="review.js?v=31"></script>
-<script src="learn.js?v=31"></script>
-<script src="app.js?v=31"></script>
+<script src="model.js?v=32"></script>
+<script src="charts.js?v=32"></script>
+<script src="review.js?v=32"></script>
+<script src="learn.js?v=32"></script>
+<script src="app.js?v=32"></script>
 </body>
 </html>
