@@ -344,3 +344,4 @@ table.rk tr.rkh td{background:var(--card2);color:var(--accent);font-weight:700;t
 /* 權利金來源：中價（預設）／結算價／模型估 */
 td.q-settle,span.q-settle{color:var(--muted)}
 td.q-model,span.q-model{color:var(--muted);font-style:italic;opacity:.75}
+.rkx{margin:0 0 8px;font-size:13px} .rkx p{margin:6px 0;line-height:1.6}

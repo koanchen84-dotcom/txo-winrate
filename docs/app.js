@@ -647,10 +647,10 @@
     const top = (a, n) => a.filter(s => isFinite(s.so)).sort((x, y) => y.so - x.so).slice(0, n);
     for (const a of top(bullPut, 10)) for (const b of top(bearCall, 10)) if (a.parts[0][0].k < b.parts[0][0].k) mk('鐵兀鷹', [...a.parts, ...b.parts]);
     for (const a of top(shortP, 10)) for (const b of top(shortC, 10)) if (a.parts[0][0].k < b.parts[0][0].k) mk('賣勒式', [...a.parts, ...b.parts]);
-    // 最大虧損（點，含成本）：淨賣出 Call 時無上限
+    // 最大虧損（點，含成本）：淨賣出 Call 或淨賣出 Put 都視為無上限（賣 Put 要到指數歸零才是極限，實務上等同無上限）
     const maxLoss = s => {
       const L = s.parts, c = L.reduce((a, [l, q]) => a + RK_COST * Math.abs(q) + q * px(l, q), 0);
-      if (L.reduce((a, [l, q]) => a + (l.t === 'C' ? q : 0), 0) < 0) return -Infinity;
+      if (L.reduce((a, [l, q]) => a + (l.t === 'C' ? q : 0), 0) < 0 || L.reduce((a, [l, q]) => a + (l.t === 'P' ? q : 0), 0) < 0) return -Infinity;
       const f = x => L.reduce((a, [l, q]) => a + q * (l.t === 'C' ? Math.max(x - l.k, 0) : Math.max(l.k - x, 0)), 0) - c;
       return Math.min(...[0, ...L.map(x => x[0].k), R.F * 3].map(f));
     };
@@ -796,9 +796,9 @@
     const sumP = (dist, f) => dist.p.reduce((a, v, j) => a + v * f(dist.S[j]), 0);
     const winM = sumP(R.dist, x => pnl(x) > 0 ? 1 : 0), winK = sumP(R.mkt, x => pnl(x) > 0 ? 1 : 0), ev = sumP(R.dist, pnl);
     const credit = -legs.reduce((a, l) => a + l.qty * l.prem, 0);
-    // 最大損益：在 0 ～ 3 倍遠期價及所有履約價評估；淨賣出 Call 時上檔虧損無上限
+    // 最大損益：在 0 ～ 3 倍遠期價及所有履約價評估；淨賣出 Call 或 Put 時虧損視為無上限
     const pts = [0, ...legs.map(l => l.k), R.F * 3], vals = pts.map(pnl), callNet = legs.filter(l => l.type === 'C').reduce((a, l) => a + l.qty, 0);
-    const maxP = callNet > 0 ? Infinity : Math.max(...vals), maxL = callNet < 0 ? -Infinity : Math.min(...vals);
+    const maxP = callNet > 0 ? Infinity : Math.max(...vals), maxL = callNet < 0 || legs.filter(l => l.type === 'P').reduce((a, l) => a + l.qty, 0) < 0 ? -Infinity : Math.min(...vals);
     const bes = []; for (let x = R.F * 0.6, prev = pnl(R.F * 0.6); x <= R.F * 1.4; x += 5) { const v = pnl(x + 5); if ((prev > 0) !== (v > 0)) bes.push(x + 5 * prev / (prev - v)); prev = v; }
     $('bPayoff').innerHTML = Charts.payoff(legs, R.dist, { be: bes });
     const st = (t, v, d, c) => `<div class="bst"><div class="t">${t}</div><div class="v ${c || ''}">${v}</div><div class="d">${d || ''}</div></div>`;
@@ -873,7 +873,7 @@
   function quick(ls) {   // 組合摘要，供比較
     const R = S.R, L = ls.map(l => { const r = rowAt(l.k); return { type: l.type, k: l.k, prem: legPx(r, l), qty: (l.side === 'S' ? -1 : 1) * l.qty }; });
     const p = x => L.reduce((a, l) => a + l.qty * ((l.type === 'C' ? Math.max(x - l.k, 0) : Math.max(l.k - x, 0)) - l.prem), 0), v = [0, ...L.map(l => l.k), R.F * 3].map(p), cn = L.filter(l => l.type === 'C').reduce((a, l) => a + l.qty, 0), m = marginFor(L);
-    return { maxP: cn > 0 ? Infinity : Math.max(...v), maxL: cn < 0 ? -Infinity : Math.min(...v), win: R.mkt.p.reduce((a, q, j) => a + (p(R.mkt.S[j]) > 0 ? q : 0), 0), cr: -L.reduce((a, l) => a + l.qty * l.prem, 0), init: m ? m.init : NaN };
+    return { maxP: cn > 0 ? Infinity : Math.max(...v), maxL: cn < 0 || L.filter(l => l.type === 'P').reduce((a, l) => a + l.qty, 0) < 0 ? -Infinity : Math.min(...v), win: R.mkt.p.reduce((a, q, j) => a + (p(R.mkt.S[j]) > 0 ? q : 0), 0), cr: -L.reduce((a, l) => a + l.qty * l.prem, 0), init: m ? m.init : NaN };
   }
   const legTxt = ls => ls.map(l => `${l.side === 'S' ? '賣' : '買'} ${f0(l.k)}${l.type}${l.qty > 1 ? '×' + l.qty : ''}`).join('、');
   function cmpRow(name, desc, ls, key) {
