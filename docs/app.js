@@ -438,7 +438,7 @@
       ${lineSvg(st.ser.map(x => x.d), [{ v: st.ser.map(x => x.iv * 100), col: 'var(--accent)' }, { v: st.rv.map(x => x * 100), col: 'var(--accent2)', w: 1.5 }], { label: 'IV 與事後實際波動', fmt: v => v.toFixed(0) + '%' })}
       <div class="legend"><i class="lg" style="background:var(--accent)"></i>隱含波動率 IV <i class="lg" style="background:var(--accent2)"></i>之後實際發生的波動</div>`;
   }
-  const btParams = () => ({ strat: ($('btStrat').querySelector('.on') || {}).dataset?.s || 'sp', dte: +$('btDte').value, delta: +$('btDelta').value, width: +$('btWidth').value, kind: $('btKind').value });
+  const btParams = () => ({ strat: ($('btStrat').querySelector('.on') || {}).dataset?.s || 'sp', dte: +$('btDte').value, delta: +$('btDelta').value, width: +$('btWidth').value, kind: $('btKind').value, stop: $('btStop').value });
   function renderHistBt() {
     const el = $('btHOut'); if (!el) return;
     if (!Hist.ready()) { el.innerHTML = location.protocol.startsWith('http') ? '<p class="muted">歷史資料載入中…</p>' : '<p class="muted">歷史回測需用雲端網址或 start.bat 開啟。</p>'; return; }
@@ -450,18 +450,18 @@
     const worst = r.trades.slice().sort((a, b) => a.pnl - b.pnl).slice(0, 5);
     // 勝率熱力圖：顏色＝勝率，下方小字＝平均每筆（元）；點一格就套用該設定
     const g = Hist.grid(p), ws = g.flat().filter(c => c.n).map(c => c.win), wlo = Math.min(...ws), whi = Math.max(...ws), heat = w => { const x = whi > wlo ? (w - wlo) / (whi - wlo) : 1; return `hsl(${Math.round(x * 120)} 50% ${26 + x * 6}%)`; };
-    const hm = `<h4 class="subh">勝率地圖：Delta × 進場天數（${$('btStrat').querySelector('.on')?.textContent || ''}，點格子看細節）</h4>
+    const hm = `<h4 class="subh">勝率地圖：Delta × 進場天數（${$('btStrat').querySelector('.on')?.textContent || ''}・${Hist.STOPS[p.stop]}，點格子看細節）</h4>
       <div class="table-wrap"><table class="btmap"><thead><tr><th>進場＼Delta</th>${Hist.DELTAS.map(x => `<th>${x.toFixed(2)}</th>`).join('')}</tr></thead><tbody>${g.map(rw => `<tr><th>前 ${rw[0].dte} 天</th>${rw.map(c => c.n ? `<td data-dte="${c.dte}" data-delta="${c.delta}" class="${c.dte === p.dte && c.delta === p.delta ? 'sel' : ''}" style="background:${heat(c.win)}" title="${c.n} 筆・平均 ${sgnTxt(c.mean * Hist.MULT)} 元・最慘 ${f0(c.worst * Hist.MULT)} 元"><b>${pct(c.win, 0)}</b><small>${c.mean < 0 ? '⚠' : ''}${sgnTxt(c.mean * Hist.MULT)}</small><small>${c.n} 筆</small></td>` : '<td class="na">—</td>').join('')}</tr>`).join('')}</tbody></table></div>
       <p class="note" style="padding:0;margin:4px 0 10px">格子顏色是這張表內的相對勝率（越綠越高、越紅越低，範圍 ${pct(wlo, 0)}～${pct(whi, 0)}）；第二行是<b>平均每筆損益（元／組）</b>。勝率高但平均為負，代表「小賺多次、大賠一次」，要特別小心。</p>`;
-    const row = t => `<tr><td>${Hist.ds(t.e).slice(2).replace(/-/g, '/')}<small>${t.c}・${Hist.ds(t.d).slice(5).replace('-', '/')} 進場</small></td><td>${t.legs}</td><td>${f0(t.credit, 1)}</td><td>${f0(t.S)}</td><td class="${cls(t.pnl)}">${sgnTxt(t.pnl, 1)}<small>${sgnTxt(t.pnl * Hist.MULT)} 元</small></td></tr>`;
+    const row = t => `<tr><td>${Hist.ds(t.e).slice(2).replace(/-/g, '/')}<small>${t.c}・${Hist.ds(t.d).slice(5).replace('-', '/')} 進場</small></td><td>${t.legs}</td><td>${f0(t.credit, 1)}</td><td>${f0(t.S)}</td><td class="${cls(t.pnl)}">${sgnTxt(t.pnl, 1)}<small>${sgnTxt(t.pnl * Hist.MULT)} 元</small>${t.stop ? `<small class="muted">🛑 ${Hist.ds(t.stop.d).slice(5).replace('-', '/')} 停損（不停損 ${sgnTxt(t.holdPnl, 0)} 點）</small>` : ''}</td></tr>`;
     const thead = '<thead><tr><th>到期</th><th>組合</th><th>收權利金</th><th>結算價</th><th>損益（點）</th></tr></thead>';
-    el.innerHTML = hm + `<h4 class="subh">選定設定：進場前 ${p.dte} 天、Delta ${p.delta.toFixed(2)}</h4><div class="bstats">
+    el.innerHTML = hm + `<h4 class="subh">選定設定：進場前 ${p.dte} 天、Delta ${p.delta.toFixed(2)}、${Hist.STOPS[p.stop]}</h4><div class="bstats">
         ${st('勝率', pct(r.win, 0), `${r.n} 筆中賺錢的比例`, r.win >= 0.5 ? 'up' : 'down')}
         ${st('平均每筆', `${sgnTxt(r.mean, 1)} 點`, `≈ ${sgnTxt(r.mean * Hist.MULT)} 元／組`, cls(r.mean))}
         ${st('累計損益', `${sgnTxt(r.total * Hist.MULT)} 元`, `每次 1 組，共 ${r.n} 次`, cls(r.total))}
         ${st('最慘一筆', `${y(r.worst)} 元`, `最好一筆 ${sgnTxt(r.best * Hist.MULT)} 元`, 'down')}
         ${st('最大回落', `${y(r.mdd)} 元`, '累計損益從高點最多掉多少', 'down')}
-        ${st('被打穿比例', pct(r.breach, 0), '結算價越過賣出履約價')}
+        ${p.stop === 'none' ? st('被打穿比例', pct(r.breach, 0), '結算價越過賣出履約價') : st('停損觸發', pct(r.stopped, 0), `停損讓累計${r.saved >= 0 ? '少賠' : '多賠'} ${f0(Math.abs(r.saved) * Hist.MULT)} 元（不停損累計 ${sgnTxt(r.holdTotal * Hist.MULT)} 元）`, r.saved >= 0 ? 'up' : 'down')}
         ${st('平均收權利金', `${f0(r.avgCredit, 1)} 點`, `≈ ${f0(r.avgCredit * Hist.MULT)} 元（扣成本前）`)}
         ${st('Sharpe／Sortino', `${isFinite(r.sharpe) ? r.sharpe.toFixed(2) : '—'}／${isFinite(r.sortino) ? r.sortino.toFixed(2) : '—'}`, '每筆計算，非年化')}
       </div>
@@ -470,10 +470,10 @@
       <h4 class="subh">虧最多的 5 筆</h4>
       <div class="table-wrap"><table class="cmp bth">${thead}<tbody>${worst.map(row).join('')}</tbody></table></div>
       <details class="lq"><summary>全部 ${r.n} 筆交易</summary><div class="table-wrap"><table class="cmp bth">${thead}<tbody>${r.trades.slice().reverse().map(row).join('')}</tbody></table></div></details>
-      <p class="note" style="padding:0;margin-top:8px">⚠ 說明：賣出以收盤委買價、買進以委賣價（無合理報價時用結算價），每隻腳扣 1 點成本；履約價取 Delta 最接近設定值者（由當天權利金反推）；一律持有到結算、不設停損，也沒有模擬盤中跳空時被追繳或砍倉。台指這一年漲跌幅很大，<b>過去結果不代表未來</b>，只用來了解這類策略「通常賺多少、最慘賠多少」。</p>`;
+      <p class="note" style="padding:0;margin-top:8px">⚠ 說明：賣出以收盤委買價、買進以委賣價（無合理報價時用結算價），每隻腳扣 1 點成本；履約價取 Delta 最接近設定值者（由當天權利金反推）；停損只在<b>每天收盤</b>檢查（以結算價判斷、以委買委賣價平倉，平倉再扣一次成本），盤中觸價、跳空滑價與保證金追繳都沒有模擬，實際停損常會更早觸發、成交價也可能更差。台指這一年漲跌幅很大，<b>過去結果不代表未來</b>，只用來了解這類策略「通常賺多少、最慘賠多少」。</p>`;
   }
   $('btStrat').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; $('btStrat').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); renderHistBt(); });
-  ['btDte', 'btDelta', 'btWidth', 'btKind'].forEach(id => $(id).addEventListener('change', renderHistBt));
+  ['btDte', 'btDelta', 'btWidth', 'btKind', 'btStop'].forEach(id => $(id).addEventListener('change', renderHistBt));
   $('btHOut').addEventListener('click', e => { const td = e.target.closest('td[data-dte]'); if (!td) return; $('btDte').value = td.dataset.dte; $('btDelta').value = String(+td.dataset.delta); renderHistBt(); });
   Hist.load().then(() => { if (S.R) { renderIvHist(S.R); renderRiskAlert(S.R); } renderHistBt(); });
   // 總覽的風控提醒：到期天數、波動率、當日大波動、連假、個人資金設定

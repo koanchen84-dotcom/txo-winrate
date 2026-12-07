@@ -12,7 +12,7 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon.svg">
 <title>台指選擇權 履約價勝率分析</title>
-<link rel="stylesheet" href="style.css?v=39">
+<link rel="stylesheet" href="style.css?v=40">
 </head>
 <body>
 <header class="appbar">
@@ -99,13 +99,14 @@
     </div>
     <div class="card" id="btCard">
       <div class="card-h"><h2>賣方策略歷史回測</h2><span class="muted" id="btHSub"></span></div>
-      <p class="note" style="padding:0;margin:0 0 8px">用<b>期交所真實歷史權利金</b>（收盤委買／委賣，沒有合理報價時用結算價）與<b>官方最後結算價</b>，模擬過去一年「每個到期日都照同一規則進場、持有到結算」的結果。</p>
+      <p class="note" style="padding:0;margin:0 0 8px">用<b>期交所真實歷史權利金</b>（收盤委買／委賣，沒有合理報價時用結算價）與<b>官方最後結算價</b>，模擬過去一年「每個到期日都照同一規則進場、持有到結算或觸發停損」的結果。</p>
       <div class="seg sm" id="btStrat"><button data-s="sp" class="on">賣 Put</button><button data-s="sc">賣 Call</button><button data-s="ss">賣勒式</button><button data-s="bps">牛市賣權價差</button><button data-s="bcs">熊市買權價差</button><button data-s="ic">鐵兀鷹</button></div>
       <div class="idea-f btf">
         <div class="ctl"><label for="btDte">進場時間</label><select id="btDte"><option value="1">到期前 1 天</option><option value="2">到期前 2 天</option><option value="3">到期前 3 天</option><option value="4">到期前 4 天</option><option value="5" selected>到期前 5 天</option><option value="7">到期前 7 天</option><option value="10">到期前 10 天</option><option value="15">到期前 15 天</option><option value="20">到期前 20 天</option></select></div>
-        <div class="ctl"><label for="btDelta">賣出腳 Delta</label><select id="btDelta"><option value="0.05">0.05（很遠）</option><option value="0.1">0.10</option><option value="0.15" selected>0.15</option><option value="0.2">0.20</option><option value="0.25">0.25</option><option value="0.3">0.30（較近）</option></select></div>
+        <div class="ctl"><label for="btDelta">賣出腳 Delta</label><select id="btDelta"><option value="0.05">0.05（很遠）</option><option value="0.1">0.10</option><option value="0.15" selected>0.15</option><option value="0.2">0.20</option><option value="0.25">0.25</option><option value="0.3">0.30</option><option value="0.4">0.40</option><option value="0.5">0.50（價平）</option></select></div>
         <div class="ctl"><label for="btWidth">保護腳距離</label><select id="btWidth"><option value="200">200 點</option><option value="300">300 點</option><option value="500" selected>500 點</option><option value="1000">1000 點</option></select></div>
         <div class="ctl"><label for="btKind">契約</label><select id="btKind"><option value="all">全部</option><option value="W">週三週選</option><option value="F">週五週選</option><option value="M">月選</option></select></div>
+        <div class="ctl"><label for="btStop">停損</label><select id="btStop"><option value="none">不停損（持有到結算）</option><option value="x1">虧損達權利金 1 倍</option><option value="x2">虧損達權利金 2 倍</option><option value="x3">虧損達權利金 3 倍</option><option value="touch">指數收盤越過賣出價</option></select></div>
       </div>
       <div id="btHOut"><p class="muted">歷史資料載入中…</p></div>
     </div>
@@ -179,11 +180,11 @@
 <div id="loading" class="loading"><div class="spinner"></div><p>正在讀取期交所最新資料…</p></div>
 <div id="tooltip" class="tooltip"></div>
 
-<script src="model.js?v=39"></script>
-<script src="charts.js?v=39"></script>
-<script src="review.js?v=39"></script>
-<script src="learn.js?v=39"></script>
-<script src="hist.js?v=39"></script>
-<script src="app.js?v=39"></script>
+<script src="model.js?v=40"></script>
+<script src="charts.js?v=40"></script>
+<script src="review.js?v=40"></script>
+<script src="learn.js?v=40"></script>
+<script src="hist.js?v=40"></script>
+<script src="app.js?v=40"></script>
 </body>
 </html>

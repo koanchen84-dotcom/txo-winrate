@@ -4,11 +4,11 @@
 # 輸出 docs/data/hist.json：
 #   fsp : { 契約: 最後結算價 }
 #   atm : [[日期, 契約, 到期日, 價平履約價, Call 結算價, Put 結算價, 遠期價], ...]
-#   q   : [[日期, 契約, 到期日, 距到期交易日, 遠期價, [履約價, 結算價, 委買, 委賣, ...]], ...]（只留已結算契約、回測用的天數）
+#   q   : [[日期, 契約, 到期日, 距到期交易日, 遠期價, [履約價, 結算價, 委買, 委賣, ...]], ...]（只留已結算契約、距到期 1～20 個交易日，停損逐日檢查用）
 
 $script:OptHistDir = Join-Path $script:CacheDir 'opthist'
 $script:Inv = [System.Globalization.CultureInfo]::InvariantCulture
-$script:BtDays = @(1, 2, 3, 4, 5, 7, 10, 15, 20)
+$script:BtDays = 1..20   # 回測進場天數與停損追蹤（每天收盤）
 
 function Get-OptMonthRaw([datetime]$Month) {
     $a = $Month.ToString('yyyy/MM/01'); $b = $Month.AddMonths(1).AddDays(-1).ToString('yyyy/MM/dd')

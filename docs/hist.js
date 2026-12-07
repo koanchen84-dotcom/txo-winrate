@@ -1,7 +1,7 @@
 /* 選擇權歷史：IV 百分位（以期交所每日結算價反推）與賣方策略回測（真實歷史權利金＋最後結算價） */
 'use strict';
 const Hist = (() => {
-  let D = null, dates = [], idx = new Map(), byDate = new Map(), loading = null;
+  let D = null, dates = [], idx = new Map(), byDate = new Map(), byC = new Map(), loading = null;
   const ds = n => { const s = String(n); return s.slice(0, 4) + '-' + s.slice(4, 6) + '-' + s.slice(6, 8); };
   const MULT = 50, COST = 1;   // 每點 50 元；每隻腳約 1 點成本（手續費＋期交稅）
 
@@ -24,6 +24,9 @@ const Hist = (() => {
       byDate.get(d).push({ n, T, iv: ivs.reduce((a, b) => a + b, 0) / ivs.length, c });
     }
     byDate.forEach(a => a.sort((x, y) => x.n - y.n));
+    byC = new Map();   // 契約 → 逐日快照（停損追蹤用）
+    for (const r of j.q) { if (!byC.has(r[1])) byC.set(r[1], []); byC.get(r[1]).push(r); }
+    byC.forEach(a => a.sort((x, y) => x[0] - y[0]));
   }
   // 固定天期 IV：在兩個到期日之間以「總變異數」線性內插
   function cmIV(d, n) {
@@ -61,8 +64,18 @@ const Hist = (() => {
   const KIND = { all: () => true, W: c => /W\d$/.test(c), F: c => /F\d$/.test(c), M: c => /^\d{6}$/.test(c) };
   const okQ = o => o.b > 0 && o.a >= o.b && o.a - o.b <= Math.max(5, 0.3 * (o.a + o.b) / 2);
   const sellPx = o => okQ(o) ? o.b : o.s, buyPx = o => okQ(o) ? o.a : o.s;
+  // 某快照中某腳的報價：資料只存價外那側，價內那側用買賣權平價 P = C + K − F 換算
+  function quoteAt(row, k, call) {
+    const F = row[4], arr = row[5];
+    for (let i = 0; i < arr.length; i += 4) if (arr[i] === k) {
+      const isCall = k >= F, sh = isCall === call ? 0 : (call ? F - k : k - F), good = okQ({ b: arr[i + 2], a: arr[i + 3] }), adj = v => good && v > 0 ? Math.max(v + sh, 0) : 0;   // 報價是否合理以原始那側判斷，換算後不可放寬
+      return { k, s: Math.max(arr[i + 1] + sh, call ? F - k : k - F, 0), b: adj(arr[i + 2]), a: adj(arr[i + 3]) };
+    }
+    const iv = call ? Math.max(F - k, 0) : Math.max(k - F, 0); return { k, s: iv, b: 0, a: 0 };   // 超出資料範圍：深價外≈0、深價內≈內含價值
+  }
+  const STOPS = { none: '不停損', x1: '虧損達收取權利金 1 倍', x2: '虧損達 2 倍', x3: '虧損達 3 倍', touch: '指數收盤越過賣出履約價' };
   const optCache = new WeakMap();   // 每筆報價快照的 Delta 只算一次（熱力圖會重複回測）
-  const DTES = [1, 2, 3, 4, 5, 7, 10, 15, 20], DELTAS = [0.05, 0.1, 0.15, 0.2, 0.25, 0.3];
+  const DTES = [1, 2, 3, 4, 5, 7, 10, 15, 20], DELTAS = [0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5];
   // 勝率熱力圖：同一策略、不同進場天數 × Delta
   function grid(p) {
     if (!D) return null;
@@ -92,9 +105,23 @@ const Hist = (() => {
       const credit = legs.reduce((a, l) => a + (l.q < 0 ? sellPx(l.o) : -buyPx(l.o)), 0);
       if (!(credit >= 1)) continue;
       const S = D.fsp[c], pay = legs.reduce((a, l) => a + l.q * (l.t === 'C' ? Math.max(S - l.o.k, 0) : Math.max(l.o.k - S, 0)), 0);
-      const pnl = credit + pay - COST * legs.length;
+      const holdPnl = credit + pay - COST * legs.length;   // 不停損、持有到結算
+      let pnl = holdPnl, stop = null;
+      // 停損：之後每個交易日收盤檢查（結算價判斷是否觸發，平倉用委買／委賣價）
+      if (p.stop && p.stop !== 'none') {
+        const mult = { x1: 1, x2: 2, x3: 3 }[p.stop];
+        for (const r of byC.get(c) || []) {
+          if (r[0] <= d) continue;
+          const qs = legs.map(l => quoteAt(r, l.o.k, l.t === 'C'));
+          const mark = legs.reduce((a, l, i) => a - l.q * qs[i].s, 0);   // 買回整組所需（結算價）
+          const hit = mult ? mark - credit >= mult * credit : legs.some(l => l.q < 0 && (l.t === 'P' ? r[4] < l.o.k : r[4] > l.o.k));
+          if (!hit) continue;
+          const close = legs.reduce((a, l, i) => a + (l.q < 0 ? buyPx(qs[i]) : -sellPx(qs[i])), 0);
+          pnl = credit - close - 2 * COST * legs.length; stop = { d: r[0], n: r[3], F: r[4] }; break;
+        }
+      }
       const breach = legs.some(l => l.q < 0 && (l.t === 'P' ? S < l.o.k : S > l.o.k));
-      trades.push({ d, c, e, F, S, credit, pnl, breach, legs: legs.map(l => `${l.q < 0 ? '賣' : '買'} ${l.o.k}${l.t}`).join('、') });
+      trades.push({ d, c, e, F, S, credit, pnl, holdPnl, stop, breach, legs: legs.map(l => `${l.q < 0 ? '賣' : '買'} ${l.o.k}${l.t}`).join('、') });
     }
     trades.sort((a, b) => a.e - b.e || a.d - b.d);
     if (!trades.length) return { trades, n: 0 };
@@ -102,7 +129,7 @@ const Hist = (() => {
     const sd = Math.sqrt(pn.reduce((a, b) => a + (b - mean) ** 2, 0) / Math.max(1, n - 1)), dd = Math.sqrt(pn.reduce((a, b) => a + Math.min(b, 0) ** 2, 0) / n);
     let cum = 0, peak = 0, mdd = 0; const curve = trades.map(t => { cum += t.pnl; peak = Math.max(peak, cum); mdd = Math.min(mdd, cum - peak); return { e: t.e, cum }; });
     const sorted = pn.slice().sort((a, b) => a - b);
-    return { trades, n, win: pn.filter(x => x > 0).length / n, mean, med: sorted[Math.floor(n / 2)], total: cum, worst: sorted[0], best: sorted[n - 1], mdd, sharpe: sd > 0 ? mean / sd : NaN, sortino: dd > 0 ? mean / dd : NaN, breach: trades.filter(t => t.breach).length / n, avgCredit: trades.reduce((a, t) => a + t.credit, 0) / n, curve, from: trades[0].e, to: trades[n - 1].e };
+    return { trades, n, win: pn.filter(x => x > 0).length / n, mean, med: sorted[Math.floor(n / 2)], total: cum, worst: sorted[0], best: sorted[n - 1], mdd, sharpe: sd > 0 ? mean / sd : NaN, sortino: dd > 0 ? mean / dd : NaN, breach: trades.filter(t => t.breach).length / n, stopped: trades.filter(t => t.stop).length / n, saved: trades.reduce((a, t) => a + (t.stop ? t.pnl - t.holdPnl : 0), 0), holdTotal: trades.reduce((a, t) => a + t.holdPnl, 0), avgCredit: trades.reduce((a, t) => a + t.credit, 0) / n, curve, from: trades[0].e, to: trades[n - 1].e };
   }
-  return { load, ivStats, backtest, grid, DTES, DELTAS, ds, ready: () => !!D, gen: () => D && D.gen, MULT };
+  return { load, ivStats, backtest, grid, DTES, DELTAS, STOPS, ds, ready: () => !!D, gen: () => D && D.gen, MULT };
 })();
