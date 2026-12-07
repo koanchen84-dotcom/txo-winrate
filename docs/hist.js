@@ -1,0 +1,108 @@
+/* 選擇權歷史：IV 百分位（以期交所每日結算價反推）與賣方策略回測（真實歷史權利金＋最後結算價） */
+'use strict';
+const Hist = (() => {
+  let D = null, dates = [], idx = new Map(), byDate = new Map(), loading = null;
+  const ds = n => { const s = String(n); return s.slice(0, 4) + '-' + s.slice(4, 6) + '-' + s.slice(6, 8); };
+  const MULT = 50, COST = 1;   // 每點 50 元；每隻腳約 1 點成本（手續費＋期交稅）
+
+  function load() {
+    if (D) return Promise.resolve(D);
+    if (loading) return loading;
+    if (!location.protocol.startsWith('http')) return Promise.resolve(null);
+    loading = fetch('data/hist.json?t=' + Math.floor(Date.now() / 3.6e6), { cache: 'no-cache' }).then(r => r.ok ? r.json() : null).then(j => { if (j && j.atm) prep(j); return D; }).catch(() => null);
+    return loading;
+  }
+  // 距到期交易日：資料內有的日期直接相減；未來的到期日再用交易日曆補
+  const dteOf = (d, e) => idx.has(e) ? idx.get(e) - idx.get(d) : (dates.length - 1 - idx.get(d)) + M.tradingDaysBetween(ds(dates[dates.length - 1]), ds(e));
+  function prep(j) {
+    D = j; dates = [...new Set(j.atm.map(r => r[0]))].sort((a, b) => a - b); idx = new Map(dates.map((d, i) => [d, i])); byDate = new Map();
+    for (const [d, c, e, K, C, P, F] of j.atm) {
+      const n = dteOf(d, e); if (!(n >= 1)) continue;
+      const T = n / 252, ivs = [M.impliedVol(C, F, K, T, true), M.impliedVol(P, F, K, T, false)].filter(isFinite);
+      if (!ivs.length) continue;
+      if (!byDate.has(d)) byDate.set(d, []);
+      byDate.get(d).push({ n, T, iv: ivs.reduce((a, b) => a + b, 0) / ivs.length, c });
+    }
+    byDate.forEach(a => a.sort((x, y) => x.n - y.n));
+  }
+  // 固定天期 IV：在兩個到期日之間以「總變異數」線性內插
+  function cmIV(d, n) {
+    const a = byDate.get(d); if (!a || !a.length) return NaN;
+    if (n <= a[0].n) return a[0].iv;
+    if (n >= a[a.length - 1].n) return a[a.length - 1].iv;
+    for (let i = 1; i < a.length; i++) if (a[i].n >= n) {
+      const x = a[i - 1], y = a[i], w = (n - x.n) / (y.n - x.n), v = (x.iv * x.iv * x.T) * (1 - w) + (y.iv * y.iv * y.T) * w;
+      return Math.sqrt(v / (n / 252));
+    }
+    return NaN;
+  }
+  // IV 百分位與「IV 是否高估實際波動」：closes = Map(yyyymmdd → 收盤價)
+  function ivStats(n, closes) {
+    if (!D) return null;
+    n = Math.max(1, Math.min(60, Math.round(n)));
+    const ser = dates.map(d => ({ d, iv: cmIV(d, n) })).filter(x => isFinite(x.iv)).slice(-250);
+    if (ser.length < 40) return null;
+    const cur = ser[ser.length - 1], past = ser.map(x => x.iv), sorted = past.slice().sort((a, b) => a - b);
+    const pctile = past.filter(v => v <= cur.iv).length / past.length, lo = sorted[0], hi = sorted[sorted.length - 1];
+    // 事後實際波動：之後 n 個交易日的年化波動（期貨收盤，含夜盤跳空）
+    const cd = [...closes.keys()].sort((a, b) => a - b), ci = new Map(cd.map((d, i) => [d, i]));
+    const rv = [], pairs = [];
+    for (const x of ser) {
+      const i = ci.get(x.d); if (i === undefined || i + Math.max(n, 2) >= cd.length) { rv.push(NaN); continue; }
+      const m = Math.max(n, 5), rs = []; for (let k = i + 1; k <= i + m; k++) rs.push(Math.log(closes.get(cd[k]) / closes.get(cd[k - 1])));
+      const mu = rs.reduce((a, b) => a + b, 0) / rs.length, v = Math.sqrt(rs.reduce((a, b) => a + (b - mu) ** 2, 0) / (rs.length - 1) * 252);
+      rv.push(v); if (isFinite(v) && v > 0) pairs.push([x.iv, v]);
+    }
+    const over = pairs.filter(([iv, r]) => iv > r).length, ratio = pairs.length ? pairs.reduce((a, [iv, r]) => a + r / iv, 0) / pairs.length : NaN;
+    return { n, ser, rv, cur: cur.iv, curDate: cur.d, pctile, rank: hi > lo ? (cur.iv - lo) / (hi - lo) : NaN, lo, hi, med: sorted[Math.floor(sorted.length / 2)], over: pairs.length ? over / pairs.length : NaN, ratio, npairs: pairs.length };
+  }
+
+  // ---------- 賣方策略回測 ----------
+  const KIND = { all: () => true, W: c => /W\d$/.test(c), F: c => /F\d$/.test(c), M: c => /^\d{6}$/.test(c) };
+  const okQ = o => o.b > 0 && o.a >= o.b && o.a - o.b <= Math.max(5, 0.3 * (o.a + o.b) / 2);
+  const sellPx = o => okQ(o) ? o.b : o.s, buyPx = o => okQ(o) ? o.a : o.s;
+  const optCache = new WeakMap();   // 每筆報價快照的 Delta 只算一次（熱力圖會重複回測）
+  const DTES = [1, 2, 3, 4, 5, 7, 10, 15, 20], DELTAS = [0.05, 0.1, 0.15, 0.2, 0.25, 0.3];
+  // 勝率熱力圖：同一策略、不同進場天數 × Delta
+  function grid(p) {
+    if (!D) return null;
+    return DTES.map(dte => DELTAS.map(delta => { const r = backtest({ ...p, dte, delta }); return r && r.n ? { dte, delta, n: r.n, win: r.win, mean: r.mean, worst: r.worst } : { dte, delta, n: 0 }; }));
+  }
+  // p = { strat: 'sp'|'sc'|'ss'|'bps'|'bcs'|'ic', dte, delta, width, kind }
+  function backtest(p) {
+    if (!D) return null;
+    const trades = [];
+    for (const [d, c, e, n, F, arr] of D.q) {
+      if (n !== p.dte || !KIND[p.kind](c) || !(D.fsp[c] > 0)) continue;
+      const T = n / 252; let opts = optCache.get(arr);
+      if (!opts) { opts = []; optCache.set(arr, opts); for (let i = 0; i < arr.length; i += 4) {
+        const k = arr[i], o = { k, s: arr[i + 1], b: arr[i + 2], a: arr[i + 3], call: k >= F };
+        const ref = okQ(o) ? (o.b + o.a) / 2 : o.s; if (!(ref > 0)) continue;
+        const iv = M.impliedVol(ref, F, k, T, o.call); if (!isFinite(iv)) continue;
+        const v = iv * Math.sqrt(T), d1 = (Math.log(F / k) + v * v / 2) / v; o.delta = o.call ? M.N(d1) : M.N(d1) - 1; opts.push(o);
+      } }
+      const pick = call => { let best = null; for (const o of opts) if (o.call === call && (!best || Math.abs(Math.abs(o.delta) - p.delta) < Math.abs(Math.abs(best.delta) - p.delta))) best = o; return best && Math.abs(Math.abs(best.delta) - p.delta) <= 0.06 ? best : null; };
+      const at = k => opts.find(o => o.k === k);
+      const legs = [];
+      const needP = ['sp', 'ss', 'bps', 'ic'].includes(p.strat), needC = ['sc', 'ss', 'bcs', 'ic'].includes(p.strat), wing = ['bps', 'bcs', 'ic'].includes(p.strat);
+      let ok = true;
+      if (needP) { const s = pick(false); if (!s) ok = false; else { legs.push({ o: s, q: -1, t: 'P' }); if (wing) { const w = at(s.k - p.width); if (w) legs.push({ o: w, q: 1, t: 'P' }); else ok = false; } } }
+      if (needC) { const s = pick(true); if (!s) ok = false; else { legs.push({ o: s, q: -1, t: 'C' }); if (wing) { const w = at(s.k + p.width); if (w) legs.push({ o: w, q: 1, t: 'C' }); else ok = false; } } }
+      if (!ok || !legs.length) continue;
+      const credit = legs.reduce((a, l) => a + (l.q < 0 ? sellPx(l.o) : -buyPx(l.o)), 0);
+      if (!(credit >= 1)) continue;
+      const S = D.fsp[c], pay = legs.reduce((a, l) => a + l.q * (l.t === 'C' ? Math.max(S - l.o.k, 0) : Math.max(l.o.k - S, 0)), 0);
+      const pnl = credit + pay - COST * legs.length;
+      const breach = legs.some(l => l.q < 0 && (l.t === 'P' ? S < l.o.k : S > l.o.k));
+      trades.push({ d, c, e, F, S, credit, pnl, breach, legs: legs.map(l => `${l.q < 0 ? '賣' : '買'} ${l.o.k}${l.t}`).join('、') });
+    }
+    trades.sort((a, b) => a.e - b.e || a.d - b.d);
+    if (!trades.length) return { trades, n: 0 };
+    const pn = trades.map(t => t.pnl), n = pn.length, mean = pn.reduce((a, b) => a + b, 0) / n;
+    const sd = Math.sqrt(pn.reduce((a, b) => a + (b - mean) ** 2, 0) / Math.max(1, n - 1)), dd = Math.sqrt(pn.reduce((a, b) => a + Math.min(b, 0) ** 2, 0) / n);
+    let cum = 0, peak = 0, mdd = 0; const curve = trades.map(t => { cum += t.pnl; peak = Math.max(peak, cum); mdd = Math.min(mdd, cum - peak); return { e: t.e, cum }; });
+    const sorted = pn.slice().sort((a, b) => a - b);
+    return { trades, n, win: pn.filter(x => x > 0).length / n, mean, med: sorted[Math.floor(n / 2)], total: cum, worst: sorted[0], best: sorted[n - 1], mdd, sharpe: sd > 0 ? mean / sd : NaN, sortino: dd > 0 ? mean / dd : NaN, breach: trades.filter(t => t.breach).length / n, avgCredit: trades.reduce((a, t) => a + t.credit, 0) / n, curve, from: trades[0].e, to: trades[n - 1].e };
+  }
+  return { load, ivStats, backtest, grid, DTES, DELTAS, ds, ready: () => !!D, gen: () => D && D.gen, MULT };
+})();

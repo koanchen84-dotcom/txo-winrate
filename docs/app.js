@@ -403,12 +403,86 @@
   }
 
   // ---------- 總覽 ----------
+  // ---------- 歷史 IV 與賣方策略回測（hist.js） ----------
+  const closesMap = () => { const m = new Map(); for (const b of S.bars || []) m.set(+String(b.date).replace(/-/g, ''), b.ac || b.c); return m; };
+  const ivStatsNow = R => Hist.ready() ? Hist.ivStats(R.n, closesMap()) : null;
+  // 簡易折線圖：series = [{ v: [...], col, w }]，xs 為日期（yyyymmdd）
+  function lineSvg(xs, series, opt = {}) {
+    const W = 360, H = opt.h || 150, pl = 34, pr = 8, pt = 10, pb = 20, all = series.flatMap(s => s.v).filter(isFinite);
+    if (!all.length) return '';
+    let lo = Math.min(...all, opt.zero ? 0 : Infinity), hi = Math.max(...all, opt.zero ? 0 : -Infinity); if (hi === lo) hi = lo + 1;
+    const X = i => pl + i / Math.max(1, xs.length - 1) * (W - pl - pr), Y = v => pt + (hi - v) / (hi - lo) * (H - pt - pb);
+    let s = '';
+    for (let g = 0; g <= 3; g++) { const v = lo + (hi - lo) * g / 3, y = Y(v); s += `<line x1="${pl}" y1="${y.toFixed(1)}" x2="${W - pr}" y2="${y.toFixed(1)}" stroke="var(--line)" stroke-width="1"/><text x="${pl - 4}" y="${(y + 3).toFixed(1)}" fill="var(--muted)" font-size="10" text-anchor="end">${opt.fmt ? opt.fmt(v) : v.toFixed(0)}</text>`; }
+    if (opt.zero && lo < 0 && hi > 0) s += `<line x1="${pl}" y1="${Y(0).toFixed(1)}" x2="${W - pr}" y2="${Y(0).toFixed(1)}" stroke="var(--muted)" stroke-dasharray="3 3"/>`;
+    for (const sr of series) {
+      let d = '', pen = false; sr.v.forEach((v, i) => { if (!isFinite(v)) { pen = false; return; } d += (pen ? 'L' : 'M') + X(i).toFixed(1) + ' ' + Y(v).toFixed(1); pen = true; });
+      s += `<path d="${d}" fill="none" stroke="${sr.col}" stroke-width="${sr.w || 2}" stroke-linejoin="round"/>`;
+    }
+    const lab = i => { const t = String(xs[i]); return t.slice(4, 6) + '/' + t.slice(6, 8); };
+    [0, Math.floor((xs.length - 1) / 2), xs.length - 1].forEach((i, j) => { s += `<text x="${X(i).toFixed(1)}" y="${H - 5}" fill="var(--muted)" font-size="10" text-anchor="${['start', 'middle', 'end'][j]}">${String(xs[i]).slice(2, 4)}/${lab(i)}</text>`; });
+    return `<svg viewBox="0 0 ${W} ${H}" class="lsvg" role="img" aria-label="${opt.label || '折線圖'}">${s}</svg>`;
+  }
+  function renderIvHist(R) {
+    const el = $('ivHist'); if (!el) return;
+    if (!Hist.ready()) { el.innerHTML = location.protocol.startsWith('http') ? '<p class="muted">歷史 IV 載入中…</p>' : '<p class="muted">歷史 IV 需用雲端網址或 start.bat 開啟。</p>'; return; }
+    const st = ivStatsNow(R); if (!st) { el.innerHTML = '<p class="muted">歷史 IV 資料不足。</p>'; return; }
+    const p = st.pctile, tag = p >= 0.8 ? ['偏高', 'up', '權利金相對貴，對賣方有利；但 IV 高通常代表市場預期有大波動或事件，部位要更小'] : p <= 0.2 ? ['偏低', 'down', '權利金相對便宜，賣方收到的保護較少，要更謹慎；買方相對划算'] : ['中間', '', '權利金貴賤大致正常'];
+    el.innerHTML = `<h4 class="subh">IV 在過去一年的位置（天期 ${st.n} 個交易日，同選定到期日）</h4>
+      <div class="bstats">
+        <div class="bst"><div class="t">IV 百分位</div><div class="v ${tag[1]}">${pct(p, 0)}</div><div class="d">過去一年有 ${pct(p, 0)} 的日子 IV 比現在低（${tag[0]}）</div></div>
+        <div class="bst"><div class="t">目前 IV（${Hist.ds(st.curDate).slice(5).replace('-', '/')}）</div><div class="v">${pct(st.cur, 1)}</div><div class="d">一年區間 ${pct(st.lo, 0)}～${pct(st.hi, 0)}，中位數 ${pct(st.med, 0)}</div></div>
+        <div class="bst"><div class="t">IV 高於事後實際波動</div><div class="v">${isFinite(st.over) ? pct(st.over, 0) : '—'}</div><div class="d">${isFinite(st.ratio) ? `實際波動平均是 IV 的 ${st.ratio.toFixed(2)} 倍（${st.npairs} 個樣本）` : '樣本不足'}</div></div>
+      </div>
+      <p class="note" style="padding:0;margin:6px 0">${tag[2]}。${isFinite(st.ratio) ? (st.ratio < 0.95 ? '過去一年 IV 多半<b>高估</b>了之後的實際波動，長期對賣方有利（但大跌時賣方會一次賠很多）。' : st.ratio > 1.05 ? '過去一年 IV 多半<b>低估</b>了之後的實際波動，賣方收的權利金不夠補償風險。' : '過去一年 IV 大致準確反映之後的實際波動。') : ''}</p>
+      ${lineSvg(st.ser.map(x => x.d), [{ v: st.ser.map(x => x.iv * 100), col: 'var(--accent)' }, { v: st.rv.map(x => x * 100), col: 'var(--accent2)', w: 1.5 }], { label: 'IV 與事後實際波動', fmt: v => v.toFixed(0) + '%' })}
+      <div class="legend"><i class="lg" style="background:var(--accent)"></i>隱含波動率 IV <i class="lg" style="background:var(--accent2)"></i>之後實際發生的波動</div>`;
+  }
+  const btParams = () => ({ strat: ($('btStrat').querySelector('.on') || {}).dataset?.s || 'sp', dte: +$('btDte').value, delta: +$('btDelta').value, width: +$('btWidth').value, kind: $('btKind').value });
+  function renderHistBt() {
+    const el = $('btHOut'); if (!el) return;
+    if (!Hist.ready()) { el.innerHTML = location.protocol.startsWith('http') ? '<p class="muted">歷史資料載入中…</p>' : '<p class="muted">歷史回測需用雲端網址或 start.bat 開啟。</p>'; return; }
+    const p = btParams(), wing = ['bps', 'bcs', 'ic'].includes(p.strat); $('btWidth').disabled = !wing;
+    const r = Hist.backtest(p);
+    if (!r || !r.n) { el.innerHTML = '<p class="muted">這組條件在過去一年找不到符合的交易（可能沒有接近該 Delta 的履約價，或權利金不到 1 點）。</p>'; $('btHSub').textContent = ''; return; }
+    $('btHSub').textContent = `${Hist.ds(r.from).slice(2).replace(/-/g, '/')}～${Hist.ds(r.to).slice(2).replace(/-/g, '/')}・${r.n} 筆`;
+    const st = (t, v, d, c) => `<div class="bst"><div class="t">${t}</div><div class="v ${c || ''}">${v}</div><div class="d">${d || ''}</div></div>`, y = v => f0(v * Hist.MULT);
+    const worst = r.trades.slice().sort((a, b) => a.pnl - b.pnl).slice(0, 5);
+    // 勝率熱力圖：顏色＝勝率，下方小字＝平均每筆（元）；點一格就套用該設定
+    const g = Hist.grid(p), ws = g.flat().filter(c => c.n).map(c => c.win), wlo = Math.min(...ws), whi = Math.max(...ws), heat = w => { const x = whi > wlo ? (w - wlo) / (whi - wlo) : 1; return `hsl(${Math.round(x * 120)} 50% ${26 + x * 6}%)`; };
+    const hm = `<h4 class="subh">勝率地圖：Delta × 進場天數（${$('btStrat').querySelector('.on')?.textContent || ''}，點格子看細節）</h4>
+      <div class="table-wrap"><table class="btmap"><thead><tr><th>進場＼Delta</th>${Hist.DELTAS.map(x => `<th>${x.toFixed(2)}</th>`).join('')}</tr></thead><tbody>${g.map(rw => `<tr><th>前 ${rw[0].dte} 天</th>${rw.map(c => c.n ? `<td data-dte="${c.dte}" data-delta="${c.delta}" class="${c.dte === p.dte && c.delta === p.delta ? 'sel' : ''}" style="background:${heat(c.win)}" title="${c.n} 筆・平均 ${sgnTxt(c.mean * Hist.MULT)} 元・最慘 ${f0(c.worst * Hist.MULT)} 元"><b>${pct(c.win, 0)}</b><small>${c.mean < 0 ? '⚠' : ''}${sgnTxt(c.mean * Hist.MULT)}</small><small>${c.n} 筆</small></td>` : '<td class="na">—</td>').join('')}</tr>`).join('')}</tbody></table></div>
+      <p class="note" style="padding:0;margin:4px 0 10px">格子顏色是這張表內的相對勝率（越綠越高、越紅越低，範圍 ${pct(wlo, 0)}～${pct(whi, 0)}）；第二行是<b>平均每筆損益（元／組）</b>。勝率高但平均為負，代表「小賺多次、大賠一次」，要特別小心。</p>`;
+    const row = t => `<tr><td>${Hist.ds(t.e).slice(2).replace(/-/g, '/')}<small>${t.c}・${Hist.ds(t.d).slice(5).replace('-', '/')} 進場</small></td><td>${t.legs}</td><td>${f0(t.credit, 1)}</td><td>${f0(t.S)}</td><td class="${cls(t.pnl)}">${sgnTxt(t.pnl, 1)}<small>${sgnTxt(t.pnl * Hist.MULT)} 元</small></td></tr>`;
+    const thead = '<thead><tr><th>到期</th><th>組合</th><th>收權利金</th><th>結算價</th><th>損益（點）</th></tr></thead>';
+    el.innerHTML = hm + `<h4 class="subh">選定設定：進場前 ${p.dte} 天、Delta ${p.delta.toFixed(2)}</h4><div class="bstats">
+        ${st('勝率', pct(r.win, 0), `${r.n} 筆中賺錢的比例`, r.win >= 0.5 ? 'up' : 'down')}
+        ${st('平均每筆', `${sgnTxt(r.mean, 1)} 點`, `≈ ${sgnTxt(r.mean * Hist.MULT)} 元／組`, cls(r.mean))}
+        ${st('累計損益', `${sgnTxt(r.total * Hist.MULT)} 元`, `每次 1 組，共 ${r.n} 次`, cls(r.total))}
+        ${st('最慘一筆', `${y(r.worst)} 元`, `最好一筆 ${sgnTxt(r.best * Hist.MULT)} 元`, 'down')}
+        ${st('最大回落', `${y(r.mdd)} 元`, '累計損益從高點最多掉多少', 'down')}
+        ${st('被打穿比例', pct(r.breach, 0), '結算價越過賣出履約價')}
+        ${st('平均收權利金', `${f0(r.avgCredit, 1)} 點`, `≈ ${f0(r.avgCredit * Hist.MULT)} 元（扣成本前）`)}
+        ${st('Sharpe／Sortino', `${isFinite(r.sharpe) ? r.sharpe.toFixed(2) : '—'}／${isFinite(r.sortino) ? r.sortino.toFixed(2) : '—'}`, '每筆計算，非年化')}
+      </div>
+      <h4 class="subh">累計損益（元，每次 1 組）</h4>
+      ${lineSvg(r.curve.map(x => x.e), [{ v: r.curve.map(x => x.cum * Hist.MULT), col: r.total >= 0 ? 'var(--up)' : 'var(--down)' }], { zero: true, label: '累計損益', fmt: v => Math.abs(v) >= 1e4 ? (v / 1e4).toFixed(0) + '萬' : v.toFixed(0) })}
+      <h4 class="subh">虧最多的 5 筆</h4>
+      <div class="table-wrap"><table class="cmp bth">${thead}<tbody>${worst.map(row).join('')}</tbody></table></div>
+      <details class="lq"><summary>全部 ${r.n} 筆交易</summary><div class="table-wrap"><table class="cmp bth">${thead}<tbody>${r.trades.slice().reverse().map(row).join('')}</tbody></table></div></details>
+      <p class="note" style="padding:0;margin-top:8px">⚠ 說明：賣出以收盤委買價、買進以委賣價（無合理報價時用結算價），每隻腳扣 1 點成本；履約價取 Delta 最接近設定值者（由當天權利金反推）；一律持有到結算、不設停損，也沒有模擬盤中跳空時被追繳或砍倉。台指這一年漲跌幅很大，<b>過去結果不代表未來</b>，只用來了解這類策略「通常賺多少、最慘賠多少」。</p>`;
+  }
+  $('btStrat').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; $('btStrat').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); renderHistBt(); });
+  ['btDte', 'btDelta', 'btWidth', 'btKind'].forEach(id => $(id).addEventListener('change', renderHistBt));
+  $('btHOut').addEventListener('click', e => { const td = e.target.closest('td[data-dte]'); if (!td) return; $('btDte').value = td.dataset.dte; $('btDelta').value = String(+td.dataset.delta); renderHistBt(); });
+  Hist.load().then(() => { if (S.R) { renderIvHist(S.R); renderRiskAlert(S.R); } renderHistBt(); });
   // 總覽的風控提醒：到期天數、波動率、當日大波動、連假、個人資金設定
   function renderRiskAlert(R) {
     const el = $('riskAlert'); if (!el) return;
     const out = [], days = daysLeft(R.c.expiry), tx = S.ch.taiex, c = riskCfg();
     out.push(days <= 2 ? `<b class="down">剩 ${days} 個交易日</b>：Gamma 風險很高，指數小動作就讓損益大幅變化，賣方宜提早平倉或減碼。` : days <= 5 ? `剩 ${days} 個交易日：時間價值流失快，但價平附近的部位對指數變動越來越敏感。` : `剩 ${days} 個交易日：可分批建倉，記得事先設好停損。`);
     if (R.sm.atm > 0 && R.hvA > 0) out.push(R.sm.atm < R.hvA * 0.97 ? `市場 IV ${pct(R.sm.atm, 0)} 低於近 20 日實際波動 ${pct(R.hvA, 0)}：<b>權利金偏便宜</b>，賣方收到的保護較少。` : `市場 IV ${pct(R.sm.atm, 0)}、近 20 日實際波動 ${pct(R.hvA, 0)}：${R.sm.atm > R.hvA * 1.03 ? '權利金偏貴，對賣方較有利，但通常代表市場預期有事件' : '兩者接近，定價大致合理'}。`);
+    const ivs = ivStatsNow(R); if (ivs) out.push(`IV 位於過去一年的 <b>${pct(ivs.pctile, 0)} 百分位</b>（${ivs.pctile >= 0.8 ? '偏高：權利金貴，但常伴隨大波動' : ivs.pctile <= 0.2 ? '偏低：權利金便宜，賣方保護少' : '中間'}）。`);
     if (tx && Math.abs(tx.pct) >= 1.5) out.push(`最近一日加權指數 ${sgnTxt(tx.pct, 2)}%，<b>波動放大</b>，隔天跳空的機率較高，建議降低口數。`);
     const t = twNow(), nx = new Date(t); nx.setDate(nx.getDate() + 1); let gap = 0; while (!M.isTradingDay(nx) && gap < 10) { gap++; nx.setDate(nx.getDate() + 1); }
     if (gap >= 2) out.push(`下一個交易日前有 <b>${gap + 1} 天</b>不開盤（週末或連假），賣方要承擔期間國際行情的跳空風險。`);
@@ -418,7 +492,7 @@
   }
   function renderOverview() {
     const R = S.R, ts = S.ts, d = R.dist, lab = scoreLabel(ts.score);
-    renderRiskAlert(R);
+    renderRiskAlert(R); renderIvHist(R);
     $('gauge').innerHTML = Charts.gauge(ts.score, lab.t);
     $('factorBars').innerHTML = ts.parts.map(p => {
       const w = Math.abs(p.s) * 50, left = p.s >= 0 ? 50 : 50 - w;

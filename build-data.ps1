@@ -12,6 +12,11 @@ if (-not (Test-Path $out)) { New-Item -ItemType Directory -Path $out | Out-Null 
 Save-Text (Join-Path $out 'market.json') $json
 Save-Text (Join-Path $out 'market.js') ('window.MARKET_DATA=' + $json + ';')
 
+# 選擇權歷史（IV 百分位、賣方策略回測）：失敗時不影響主資料
+. (Join-Path $Root 'opt-history.ps1')
+$hist = Build-OptHistory 13
+if ($hist) { Save-Text (Join-Path $out 'hist.json') $hist }
+
 # 基本檢查：選擇權與期貨資料都必須存在，否則讓排程失敗（保留上一版網站）
 $optCount = ([regex]::Matches($json, '"Contract":"TXO"')).Count
 $futCount = ([regex]::Matches($json, ',TX,')).Count

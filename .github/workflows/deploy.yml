@@ -33,7 +33,7 @@ jobs:
         run: |
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add cache/fut_TX_*.csv cache/night_TX_*.csv
+          git add cache/fut_TX_*.csv cache/night_TX_*.csv cache/opthist/*.json
           if ! git diff --cached --quiet; then
             git commit -m "chore: 更新台指期歷史快取 [skip ci]"
             git pull --rebase -q || true

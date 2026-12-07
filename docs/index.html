@@ -12,7 +12,7 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon.svg">
 <title>台指選擇權 履約價勝率分析</title>
-<link rel="stylesheet" href="style.css?v=38">
+<link rel="stylesheet" href="style.css?v=39">
 </head>
 <body>
 <header class="appbar">
@@ -39,7 +39,7 @@
     <div class="ovgrid">
       <div class="card"><div class="card-h"><h2>多空綜合判讀</h2></div><div id="gauge"></div><div id="factorBars"></div></div>
       <div class="card"><div class="card-h"><h2>到期價格預估</h2><span class="muted" id="rangeSub"></span></div><div id="rangeViz"></div></div>
-      <div class="card"><div class="card-h"><h2>波動率</h2></div><div id="volViz"></div></div>
+      <div class="card"><div class="card-h"><h2>波動率</h2></div><div id="volViz"></div><div id="ivHist" class="ivh"></div></div>
       <div class="card"><div class="card-h"><h2>關鍵價位</h2><span class="muted">加權指數點位</span></div><div id="ladder"></div></div>
     </div>
     <div class="card"><div class="card-h"><h2>推薦策略</h2><button class="link" data-goto="strat">看損益圖 ›</button></div><div id="stratMini" class="stratmini"></div></div>
@@ -96,6 +96,18 @@
       </details>
       <div id="rankBody"></div>
       <p class="note" style="padding:0;margin-top:8px">⚠ 這是模型排序，不是推薦：期望值為正，代表模型的看法和市場價格不同；「市場」欄是同一組合用市場隱含分布算的期望值，通常接近 0 或為負。模型含技術面方向傾向，回測沒有明顯預測力。買進價外選擇權勝率很低，期望值靠少數大賺撐起；賣方組合則常是「小賺多次、偶爾大賠」，Sharpe／Sortino 可能低估極端行情的風險，虧損無上限的組合尤其要小心。</p>
+    </div>
+    <div class="card" id="btCard">
+      <div class="card-h"><h2>賣方策略歷史回測</h2><span class="muted" id="btHSub"></span></div>
+      <p class="note" style="padding:0;margin:0 0 8px">用<b>期交所真實歷史權利金</b>（收盤委買／委賣，沒有合理報價時用結算價）與<b>官方最後結算價</b>，模擬過去一年「每個到期日都照同一規則進場、持有到結算」的結果。</p>
+      <div class="seg sm" id="btStrat"><button data-s="sp" class="on">賣 Put</button><button data-s="sc">賣 Call</button><button data-s="ss">賣勒式</button><button data-s="bps">牛市賣權價差</button><button data-s="bcs">熊市買權價差</button><button data-s="ic">鐵兀鷹</button></div>
+      <div class="idea-f btf">
+        <div class="ctl"><label for="btDte">進場時間</label><select id="btDte"><option value="1">到期前 1 天</option><option value="2">到期前 2 天</option><option value="3">到期前 3 天</option><option value="4">到期前 4 天</option><option value="5" selected>到期前 5 天</option><option value="7">到期前 7 天</option><option value="10">到期前 10 天</option><option value="15">到期前 15 天</option><option value="20">到期前 20 天</option></select></div>
+        <div class="ctl"><label for="btDelta">賣出腳 Delta</label><select id="btDelta"><option value="0.05">0.05（很遠）</option><option value="0.1">0.10</option><option value="0.15" selected>0.15</option><option value="0.2">0.20</option><option value="0.25">0.25</option><option value="0.3">0.30（較近）</option></select></div>
+        <div class="ctl"><label for="btWidth">保護腳距離</label><select id="btWidth"><option value="200">200 點</option><option value="300">300 點</option><option value="500" selected>500 點</option><option value="1000">1000 點</option></select></div>
+        <div class="ctl"><label for="btKind">契約</label><select id="btKind"><option value="all">全部</option><option value="W">週三週選</option><option value="F">週五週選</option><option value="M">月選</option></select></div>
+      </div>
+      <div id="btHOut"><p class="muted">歷史資料載入中…</p></div>
     </div>
     <div class="card" id="builder">
       <div class="card-h"><h2>自訂策略試算</h2><div class="seg sm" id="presetSeg"><button data-p="bullput">牛市賣權價差</button><button data-p="bearcall">熊市買權價差</button><button data-p="condor">鐵兀鷹</button><button data-p="strangle">賣勒式</button><button data-p="clear">清除</button></div></div>
@@ -167,10 +179,11 @@
 <div id="loading" class="loading"><div class="spinner"></div><p>正在讀取期交所最新資料…</p></div>
 <div id="tooltip" class="tooltip"></div>
 
-<script src="model.js?v=38"></script>
-<script src="charts.js?v=38"></script>
-<script src="review.js?v=38"></script>
-<script src="learn.js?v=38"></script>
-<script src="app.js?v=38"></script>
+<script src="model.js?v=39"></script>
+<script src="charts.js?v=39"></script>
+<script src="review.js?v=39"></script>
+<script src="learn.js?v=39"></script>
+<script src="hist.js?v=39"></script>
+<script src="app.js?v=39"></script>
 </body>
 </html>
