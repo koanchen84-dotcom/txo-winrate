@@ -14,7 +14,8 @@
   async function fetchMarket(refresh, apiOnly) {
     const errs = [];
     if (location.protocol.startsWith('http')) {
-      for (const url of ['api/market' + (refresh ? '?refresh=1' : ''), ...(apiOnly ? [] : ['data/market.json?t=' + Date.now()])]) {
+      const hasApi = !/github\.io$/.test(location.hostname);   // 雲端（GitHub Pages）沒有本機即時 API，不必嘗試
+      for (const url of [...(hasApi ? ['api/market' + (refresh ? '?refresh=1' : '')] : []), ...(apiOnly ? [] : ['data/market.json?t=' + Date.now()])]) {
         try {
           const r = await fetch(url, { cache: 'no-store' });
           if (!r.ok) throw new Error('HTTP ' + r.status);
