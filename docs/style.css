@@ -345,3 +345,7 @@ table.rk tr.rkh td{background:var(--card2);color:var(--accent);font-weight:700;t
 td.q-settle,span.q-settle{color:var(--muted)}
 td.q-model,span.q-model{color:var(--muted);font-style:italic;opacity:.75}
 .rkx{margin:0 0 8px;font-size:13px} .rkx p{margin:6px 0;line-height:1.6}
+.riskbox{margin-top:14px;border-top:1px solid var(--line);padding-top:6px} .rwarn{margin:8px 0 4px;padding-left:18px;font-size:13px;line-height:1.6} .rwarn li{margin:3px 0}
+.riskbox input{background:var(--card);border:1px solid var(--line);color:var(--text);border-radius:9px;padding:8px 10px;font-size:16px;font-family:inherit;min-width:0;width:100%}
+@media (min-width:761px){ .riskbox .idea-f{display:grid;grid-template-columns:repeat(3,1fr);gap:10px} }
+@media (max-width:760px){ .riskbox .idea-f{display:grid;grid-template-columns:1fr 1fr;gap:8px} .riskbox .idea-f .ctl:first-child{grid-column:1/-1} }

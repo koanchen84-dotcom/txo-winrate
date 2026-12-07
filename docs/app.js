@@ -402,8 +402,22 @@
   }
 
   // ---------- 總覽 ----------
+  // 總覽的風控提醒：到期天數、波動率、當日大波動、連假、個人資金設定
+  function renderRiskAlert(R) {
+    const el = $('riskAlert'); if (!el) return;
+    const out = [], days = daysLeft(R.c.expiry), tx = S.ch.taiex, c = riskCfg();
+    out.push(days <= 2 ? `<b class="down">剩 ${days} 個交易日</b>：Gamma 風險很高，指數小動作就讓損益大幅變化，賣方宜提早平倉或減碼。` : days <= 5 ? `剩 ${days} 個交易日：時間價值流失快，但價平附近的部位對指數變動越來越敏感。` : `剩 ${days} 個交易日：可分批建倉，記得事先設好停損。`);
+    if (R.sm.atm > 0 && R.hvA > 0) out.push(R.sm.atm < R.hvA * 0.97 ? `市場 IV ${pct(R.sm.atm, 0)} 低於近 20 日實際波動 ${pct(R.hvA, 0)}：<b>權利金偏便宜</b>，賣方收到的保護較少。` : `市場 IV ${pct(R.sm.atm, 0)}、近 20 日實際波動 ${pct(R.hvA, 0)}：${R.sm.atm > R.hvA * 1.03 ? '權利金偏貴，對賣方較有利，但通常代表市場預期有事件' : '兩者接近，定價大致合理'}。`);
+    if (tx && Math.abs(tx.pct) >= 1.5) out.push(`最近一日加權指數 ${sgnTxt(tx.pct, 2)}%，<b>波動放大</b>，隔天跳空的機率較高，建議降低口數。`);
+    const t = twNow(), nx = new Date(t); nx.setDate(nx.getDate() + 1); let gap = 0; while (!M.isTradingDay(nx) && gap < 10) { gap++; nx.setDate(nx.getDate() + 1); }
+    if (gap >= 2) out.push(`下一個交易日前有 <b>${gap + 1} 天</b>不開盤（週末或連假），賣方要承擔期間國際行情的跳空風險。`);
+    out.push(c.cap > 0 ? `依你的設定：單筆最多賠 <b>${f0(c.cap * c.pct)} 元</b>（資金 ${pct(c.pct, 0)}），保證金最多用 <b>${f0(c.cap * c.mg)} 元</b>。` : '到「策略」頁的<b>風控計算機</b>輸入總資金，就能算出每個組合建議最多做幾組。');
+    out.push('沒有買進保護的賣方部位（裸賣），虧損可能遠大於收到的權利金；美國 CPI、FOMC 等事件前建議減碼。');
+    el.innerHTML = out.map(x => `<li>${x}</li>`).join('');
+  }
   function renderOverview() {
     const R = S.R, ts = S.ts, d = R.dist, lab = scoreLabel(ts.score);
+    renderRiskAlert(R);
     $('gauge').innerHTML = Charts.gauge(ts.score, lab.t);
     $('factorBars').innerHTML = ts.parts.map(p => {
       const w = Math.abs(p.s) * 50, left = p.s >= 0 ? 50 : 50 - w;
@@ -618,7 +632,8 @@
   const FEE_PER_LOT = 35;   // 手續費每口估計（元），各券商不同
   // 權利金報價時點：本機即時模式顯示報價時間，否則為資料日收盤
   const pxWhen = R => R.live ? `即時 ${(S.liveStr && S.liveStr.time) || ''} ` : `${String(R.dataDate || '').replace(/.*?(\d{2})-?(\d{2})$/, '$1/$2')} 收盤`;
-  const RK_COST = 1;   // 每口成本估計（點）：手續費＋期交稅，持有到期結算不再另計
+  const RK_COST = 1;
+  const RK_MINWIN = 0.15;   // 排名的最低模型勝率   // 每口成本估計（點）：手續費＋期交稅，持有到期結算不再另計
   function riskRank(R) {
     const d = R.dist, X = d.S, p = d.p, G = X.length, lo = d.quant(0.025), hi = d.quant(0.975);
     // 只用價外、收盤時有委買與委賣報價的履約價：賣出以委買價、買進以委賣價成交（結算價在冷門或深價內履約價常互相不一致，會算出假的套利）
@@ -626,6 +641,7 @@
     for (const r of R.rows) for (const t of ['C', 'P']) {
       const q = r.s[t]; if (!q || (t === 'C' ? r.k < R.F : r.k > R.F) || r.k < lo || r.k > hi) continue;
       if (!(q.bid >= 1 && q.ask >= q.bid && q.ask - q.bid <= Math.max(5, 0.3 * (q.bid + q.ask) / 2))) continue;
+      if (!(q.vol > 0)) continue;   // 當日沒有成交的履約價不列入（掛單可能等不到成交）
       const v = new Float64Array(G); for (let j = 0; j < G; j++) v[j] = t === 'C' ? Math.max(X[j] - r.k, 0) : Math.max(r.k - X[j], 0);
       legs.push({ t, k: r.k, bid: q.bid, ask: q.ask, v });
     }
@@ -655,10 +671,21 @@
       return Math.min(...[0, ...L.map(x => x[0].k), R.F * 3].map(f));
     };
     // 同一組合在市場隱含分布下的期望值（市場定價下應接近 0，用來看優勢是否只來自模型與市場的看法差異）
-    const mktEV = s => { const c = s.parts.reduce((a, [l, q]) => a + RK_COST * Math.abs(q) + q * px(l, q), 0); return R.mkt.p.reduce((a, q, j) => { const x = R.mkt.S[j]; return a + q * (s.parts.reduce((b, [l, n]) => b + n * (l.t === 'C' ? Math.max(x - l.k, 0) : Math.max(l.k - x, 0)), 0) - c); }, 0); };
+    const cost = s => s.parts.reduce((a, [l, q]) => a + RK_COST * Math.abs(q) + q * px(l, q), 0);
+    const pay = (s, x) => s.parts.reduce((b, [l, n]) => b + n * (l.t === 'C' ? Math.max(x - l.k, 0) : Math.max(l.k - x, 0)), 0) - cost(s);
+    const mktStat = s => { let e = 0, e2 = 0; R.mkt.p.forEach((q, j) => { const v = pay(s, R.mkt.S[j]); e += q * v; e2 += q * v * v; }); const sd = Math.sqrt(Math.max(e2 - e * e, 0)); return { e, sh: sd > 1e-9 ? e / sd : NaN }; };
+    // 排名附加資訊：市場分布下的期望值與 Sharpe、壓力情境（指數 ±20%）、保證金
+    const enrich = a => {
+      if (a.mEV !== undefined) return a;
+      const m = mktStat(a); a.mEV = m.e; a.mSh = m.sh;
+      a.stress = Math.min(pay(a, R.F * 0.8), pay(a, R.F * 1.2));
+      const mg = marginFor(a.parts.map(([l, q]) => ({ type: l.t, k: l.k, prem: px(l, q), qty: q })));
+      a.margin = mg ? mg.init : NaN; return a;
+    };
     const ok = all.filter(s => s.e > 0 && isFinite(s.sh) && isFinite(s.so));
     ok.forEach(s => { s.maxL = maxLoss(s); });
-    const best = (key, def) => { const a = ok.filter(s => !def || s.maxL > -Infinity).sort((x, y) => y[key] - x[key])[0]; if (a && a.mEV === undefined) a.mEV = mktEV(a); return a || null; };
+    // 勝率太低（< 15%）的組合不列入：Sortino 會偏愛「九次小賠、一次大賺」的價外買方
+    const best = (key, def) => { const a = ok.filter(s => s.win >= RK_MINWIN && (!def || s.maxL > -Infinity)).sort((x, y) => y[key] - x[key])[0]; return a ? enrich(a) : null; };
     return { n: all.length, legs: legs.length, sh: best('sh'), so: best('so'), shD: best('sh', true), soD: best('so', true) };
   }
   function renderRank() {
@@ -669,9 +696,11 @@
       for (const c of S.opts.list.slice(0, 8)) { try { const R = c.code === S.R.c.code ? S.R : compute(c.code); S.rank.push({ c, R, r: riskRank(R) }); } catch (e) { console.error(e); } }
     }
     const def = !!S.rankDef, txt = s => s.parts.map(([l, q]) => `${q < 0 ? '賣' : '買'} ${f0(l.k)}${l.t}`).join('、');
-    const loss = s => s.maxL === -Infinity ? '<span class="down">無上限</span>' : f0(-s.maxL, 1);
-    const row = (lab, s, code, key) => s ? `<tr><td><b>${lab}｜${s.name}</b><small>${txt(s)}</small><button class="btn sm" data-rk="${code}|${key}">載入</button></td><td><b>${(key.startsWith('sh') ? s.sh : s.so).toFixed(2)}</b></td><td class="up">+${f0(s.e, 1)}<small>市場 ${sgnTxt(s.mEV, 1)}</small></td><td>${pct(s.win, 0)}</td><td>${loss(s)}</td></tr>`
-      : `<tr><td colspan="5" class="muted">${lab}：沒有模型期望值為正的組合</td></tr>`;
+    const lotTxt = s => { const lt = lotsFor(Math.max(0, s.maxL === -Infinity ? -s.stress : -s.maxL) * M.MULT, s.margin); return lt ? `<small class="${lt.n > 0 ? '' : 'down'}">依你的資金最多 ${lt.n > 0 && isFinite(lt.n) ? lt.n : 0} 組</small>` : ''; };
+    const loss = s => (s.maxL === -Infinity ? `<span class="down">無上限</span><small>指數 ±20% 賠 ${f0(Math.max(0, -s.stress) * M.MULT / 1e4, 1)} 萬</small>` : f0(-s.maxL, 1))
+      + (isFinite(s.margin) && s.margin > 0 ? `<small>保證金 ${f0(s.margin / 1e4, 1)} 萬</small>` : `<small>付權利金，免保證金</small>`) + lotTxt(s);
+    const row = (lab, s, code, key) => s ? `<tr><td><b>${lab}｜${s.name}</b><small>${txt(s)}</small><button class="btn sm" data-rk="${code}|${key}">載入</button></td><td><b>${(key.startsWith('sh') ? s.sh : s.so).toFixed(2)}</b>${key.startsWith('sh') && isFinite(s.mSh) ? `<small>市場 ${s.mSh.toFixed(2)}</small>` : ''}</td><td class="up">+${f0(s.e, 1)}<small>市場 ${sgnTxt(s.mEV, 1)}</small></td><td>${pct(s.win, 0)}</td><td>${loss(s)}</td></tr>`
+      : `<tr><td colspan="5" class="muted">${lab}：沒有模型期望值為正、勝率 ≥ 15% 的組合</td></tr>`;
     let h = '';
     for (const { c, R, r } of S.rank) {
       const k1 = def ? 'shD' : 'sh', k2 = def ? 'soD' : 'so';
@@ -680,7 +709,7 @@
     const hiVol = S.rank.filter(x => x.R.sm.atm > 0 && x.R.sigA > 1.1 * x.R.sm.atm).length, loVol = S.rank.filter(x => x.R.sm.atm > 0 && x.R.sigA < 0.92 * x.R.sm.atm).length;
     const vnote = hiVol > S.rank.length / 2 ? '<p class="warn">⚠ 目前模型波動率明顯高於市場隱含波動率（IV）（模型最多只採用 IV 的 1.15 倍），所以排序會偏向「買進」價外選擇權；這只代表模型認為市場低估了波動，不是確定的優勢。</p>'
       : loVol > S.rank.length / 2 ? '<p class="warn">⚠ 目前模型波動率明顯低於市場隱含波動率（IV），所以排序會偏向「賣出」選擇權；這只代表模型認為市場高估了波動，極端行情時賣方可能大賠。</p>' : '';
-    const snote = '<p class="muted">💡 Sortino 只懲罰虧損的波動，「買進價外」最多只賠權利金，所以 Sortino 常會選到勝率很低的買方；想穩定收租請看 Sharpe 或切到「虧損有上限」。另外市場對價外 Call 的定價通常比價外 Put 便宜（波動率微笑），模型用單一波動率，也會讓價外 Call 看起來偏便宜。</p>';
+    const snote = '<p class="muted">💡 已排除勝率低於 15% 與當日沒有成交的履約價。Sharpe 欄下方小字＝同一組合用市場價格分布算的 Sharpe，兩個都為正才比較可信。Sortino 只懲罰虧損的波動，「買進價外」最多只賠權利金，所以 Sortino 仍偏愛勝率較低的買方；想穩定收租請看 Sharpe 或切到「虧損有上限」。另外市場對價外 Call 的定價通常比價外 Put 便宜（波動率微笑），模型用單一波動率，也會讓價外 Call 看起來偏便宜。</p>';
     el.innerHTML = vnote + snote + `<div class="table-wrap"><table class="cmp rk"><thead><tr><th>組合</th><th>比率</th><th>模型期望值</th><th>模型勝率</th><th>最多賠</th></tr></thead><tbody>${h}</tbody></table></div>`;
   }
   function renderStrat() {
@@ -815,6 +844,7 @@
     </div>${builderRisk(legs, credit)}`;
     const putNet = legs.filter(l => l.type === 'P').reduce((a, l) => a + l.qty, 0);
     renderReview({ legs, pnl, maxP, maxL, ev, winM, winK, credit, nakedPut: putNet < 0 });
+    renderRiskCalc({ legs, pnl, maxL, credit });
   }
   // ---------- 你的想法 → 策略檢視 ----------
   const viewNow = () => { const n = id => Math.max(0, +$(id).value || 0), t = [n('vLo'), n('vHi')].filter(x => x > 0).sort((a, b) => a - b); return { dir: $('vDir').value, iv: $('vIv').value, loss: n('vLoss'), targets: t }; };
@@ -913,6 +943,56 @@
   $('review').addEventListener('click', e => { const b = e.target.closest('[data-load]'); if (!b || !S.cmp[b.dataset.load]) return; S.legs = S.cmp[b.dataset.load].map(l => ({ ...l })); renderBuilder(); });
 
   // 保證金與 Greeks 區塊（自訂策略試算）
+  // ---------- 風控計算機 ----------
+  const riskCfg = () => { const n = id => Math.max(0, +($(id) && $(id).value) || 0); return { cap: n('rCap'), pct: n('rPct') / 100 || 0.02, mg: n('rMg') / 100 || 0.3 }; };
+  try { const s = JSON.parse(localStorage.getItem('txoRisk') || 'null'); if (s) { $('rCap').value = s.cap || ''; $('rPct').value = s.pct || '2'; $('rMg').value = s.mg || '30'; } } catch (_) { }
+  ['rCap', 'rPct', 'rMg'].forEach(id => $(id).addEventListener('input', () => {
+    try { localStorage.setItem('txoRisk', JSON.stringify({ cap: $('rCap').value, pct: $('rPct').value, mg: $('rMg').value })); } catch (_) { }
+    if (S.R) { renderBuilder(); renderRank(); renderOverview(); }
+  }));
+  // 依資金上限可做幾組：單組風險（元）與單組保證金（元）
+  const lotsFor = (riskYuan, marginYuan) => {
+    const c = riskCfg(); if (!(c.cap > 0)) return null;
+    const byRisk = riskYuan > 0 ? Math.floor(c.cap * c.pct / riskYuan) : Infinity, byMg = marginYuan > 0 ? Math.floor(c.cap * c.mg / marginYuan) : Infinity;
+    return { n: Math.min(byRisk, byMg), byRisk, byMg, c };
+  };
+  // 指數走到哪裡時，賣出腳的 Delta 達到 ±0.35（常見的調整／停損參考）
+  function deltaStop(R, l) {
+    const call = l.type === 'C', dir = call ? 1 : -1;
+    for (let x = R.F; Math.abs(x - R.F) < R.F * 0.3; x += dir * 10) { const d = M.greeks(x, l.k, R.T, R.sigK(l.k), call).delta; if (Math.abs(d) >= 0.35) return x; }
+    return null;
+  }
+  function renderRiskCalc({ legs, pnl, maxL, credit }) {
+    const el = $('riskOut'); if (!el) return;
+    if (!legs.length) { el.innerHTML = ''; return; }
+    const R = S.R, c = riskCfg(), naked = !isFinite(maxL);
+    const stress = Math.min(pnl(R.F * 0.8), pnl(R.F * 1.2)), riskPts = naked ? -stress : -maxL, riskYuan = Math.max(0, riskPts) * M.MULT;
+    const m = marginFor(legs), mgYuan = m ? m.init : NaN, lot = lotsFor(riskYuan, mgYuan), days = daysLeft(R.c.expiry);
+    const st = (t, v, d, cl) => `<div class="bst"><div class="t">${t}</div><div class="v ${cl || ''}">${v}</div><div class="d">${d || ''}</div></div>`;
+    let h = '<div class="bstats">';
+    h += st('這組的風險', `${f0(riskYuan)} 元`, naked ? '沒有買進保護：用「指數 ±20%（約兩根跌停／漲停）」情境估計' : '最大虧損（持有到期）', 'down');
+    h += st('需要保證金', isFinite(mgYuan) && mgYuan > 0 ? `${f0(mgYuan)} 元` : '—', isFinite(mgYuan) && mgYuan > 0 ? '原始保證金' : '買方付權利金即可');
+    h += lot ? st('建議最多做', `${lot.n > 0 && isFinite(lot.n) ? lot.n : 0} 組`, `風險限制 ${isFinite(lot.byRisk) ? lot.byRisk : '—'} 組・保證金限制 ${isFinite(lot.byMg) ? lot.byMg : '—'} 組`, lot.n > 0 ? 'up' : 'down')
+      : st('建議最多做', '—', '輸入總資金後計算');
+    if (credit > 0) {
+      h += st('停損參考（權利金）', `買回價 ≥ ${f0(credit * 3, 1)} 點`, `虧損約 ${f0(credit * 2 * M.MULT)} 元／組（收到權利金的 2 倍）`, 'down');
+      h += st('停利參考（權利金）', `買回價 ≤ ${f0(credit * 0.4, 1)} 點`, `已賺約 6 成（${f0(credit * 0.6 * M.MULT)} 元／組），提早落袋避開到期 Gamma`, 'up');
+    } else if (credit < 0) {
+      h += st('停損參考（權利金）', `部位價值 ≤ ${f0(-credit * 0.5, 1)} 點`, '付出的權利金剩一半就出場', 'down');
+      h += st('停利參考（權利金）', `部位價值 ≥ ${f0(-credit * 2, 1)} 點`, '權利金翻倍可先出一半', 'up');
+    }
+    const shorts = legs.filter(l => l.qty < 0), near = t => shorts.filter(l => l.type === t).sort((a, b) => t === 'P' ? b.k - a.k : a.k - b.k)[0];
+    const sp = near('P'), sc = near('C'), dp = sp && deltaStop(R, sp), dc = sc && deltaStop(R, sc);
+    if (dp || dc) h += st('指數停損參考', [dp ? `跌破 ${f0(dp)}` : '', dc ? `漲破 ${f0(dc)}` : ''].filter(Boolean).join('／'), '賣出腳 Delta 達 0.35（被打到價平附近前先處理）', 'down');
+    h += '</div>';
+    const warn = [];
+    if (lot && lot.n <= 0) warn.push(`依你的設定（單筆最多賠 ${pct(c.pct, 0)}＝${f0(c.cap * c.pct)} 元），這組風險太大，連 1 組都超過，建議改用價差或更遠的履約價。`);
+    if (naked) warn.push('這組有<b>沒買保護的賣出部位</b>，實際虧損可能遠超過上面的估計（跳空、夜盤、極端行情），強烈建議加買外側成價差。');
+    if (days <= 2) warn.push(`剩 ${days} 個交易日，<b>Gamma 風險很高</b>，指數小動作就會讓損益大幅變化；賣方建議提早平倉或減碼。`);
+    if (lot && isFinite(mgYuan) && mgYuan > 0 && lot.n > 0) warn.push(`做 ${lot.n} 組時保證金約 ${f0(mgYuan * lot.n)} 元，佔資金 ${pct(mgYuan * lot.n / c.cap, 0)}；行情不利時保證金會增加，跌破維持保證金會被追繳。`);
+    warn.push('遇到美國 CPI、FOMC、長假前等事件，建議減碼；停損要事先設好，不要盤中臨時決定。');
+    el.innerHTML = h + `<ul class="rwarn">${warn.map(w => `<li>${w}</li>`).join('')}</ul><p class="note" style="padding:0">以上為一般風控原則的試算，不是投資建議；手續費、稅與實際成交價未計入。</p>`;
+  }
   function builderRisk(legs, credit) {
     const R = S.R, m = marginFor(legs), g = greeksFor(legs);
     const st = (t, v, d, c) => `<div class="bst"><div class="t">${t}</div><div class="v ${c || ''}">${v}</div><div class="d">${d || ''}</div></div>`;

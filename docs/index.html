@@ -12,7 +12,7 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon.svg">
 <title>台指選擇權 履約價勝率分析</title>
-<link rel="stylesheet" href="style.css?v=35">
+<link rel="stylesheet" href="style.css?v=36">
 </head>
 <body>
 <header class="appbar">
@@ -43,6 +43,7 @@
       <div class="card"><div class="card-h"><h2>關鍵價位</h2><span class="muted">加權指數點位</span></div><div id="ladder"></div></div>
     </div>
     <div class="card"><div class="card-h"><h2>推薦策略</h2><button class="link" data-goto="strat">看損益圖 ›</button></div><div id="stratMini" class="stratmini"></div></div>
+    <div class="card"><div class="card-h"><h2>🛡️ 風控提醒</h2><button class="link" data-goto="strat">風控計算機 ›</button></div><ul id="riskAlert" class="rwarn"></ul></div>
     <div class="card"><div class="card-h"><h2>盤勢總結</h2><span id="scoreBadge" class="badge"></span></div><div id="anaSummary" class="prose"></div></div>
     <div class="card"><div class="card-h"><h2>結算規則（期交所官方）</h2><span class="muted" id="settleSub"></span></div><div id="settleRule"></div></div>
     <div class="card"><div class="card-h"><h2>資料檢核</h2><span id="verifyBadge" class="badge"></span></div><div id="verify"></div></div>
@@ -115,6 +116,14 @@
       <button class="link" id="addLeg">＋ 新增一隻腳</button>
       <div class="bgrid"><div id="bPayoff"></div><div id="bStats"></div></div>
       <div id="review"></div>
+      <div id="riskBox" class="riskbox"><h4 class="subh">🛡️ 風控計算機（依上面的組合）</h4>
+        <div class="idea-f">
+          <div class="ctl"><label for="rCap">總資金（元）</label><input id="rCap" type="number" min="0" step="10000" inputmode="numeric" placeholder="例：500000"></div>
+          <div class="ctl"><label for="rPct">單筆最多賠（佔資金）</label><select id="rPct"><option value="1">1%</option><option value="2" selected>2%</option><option value="3">3%</option><option value="5">5%</option></select></div>
+          <div class="ctl"><label for="rMg">保證金使用上限</label><select id="rMg"><option value="20">20%</option><option value="30" selected>30%</option><option value="40">40%</option><option value="50">50%</option></select></div>
+        </div>
+        <div id="riskOut"></div>
+      </div>
     </div>
     <div class="card"><div class="card-h"><h2>到期價格機率分布</h2><div class="legend"><i class="lg model"></i>技術模型 <i class="lg mkt"></i>市場隱含</div></div><canvas id="chartDist" height="250"></canvas></div>
     <div class="card"><div class="card-h"><h2>操作建議</h2></div><div id="anaStrat" class="prose"></div></div>
@@ -158,10 +167,10 @@
 <div id="loading" class="loading"><div class="spinner"></div><p>正在讀取期交所最新資料…</p></div>
 <div id="tooltip" class="tooltip"></div>
 
-<script src="model.js?v=35"></script>
-<script src="charts.js?v=35"></script>
-<script src="review.js?v=35"></script>
-<script src="learn.js?v=35"></script>
-<script src="app.js?v=35"></script>
+<script src="model.js?v=36"></script>
+<script src="charts.js?v=36"></script>
+<script src="review.js?v=36"></script>
+<script src="learn.js?v=36"></script>
+<script src="app.js?v=36"></script>
 </body>
 </html>

@@ -117,12 +117,31 @@
       <li>本站的比率是<b>單筆、持有到期</b>計算，不是年化，<b>不能拿基金常見的「Sharpe 1、2」標準來比</b>，只適合比較同一個到期日的不同組合。</li>
       <li>比率是用<b>模型的到期分布</b>算的，模型看錯，比率就跟著錯；請同時看「市場」那欄（用市場價格算的期望值），多半接近 0 或為負。</li>
       <li>比率再高也只是統計上的平均，<b>單一次交易仍可能大賠</b>，一定要看「最多賠」與保證金。</li></ul>`;
+  // 風控：每筆冒險比例不同，連續賠 10 次後資金剩多少
+  const riskBars = () => {
+    const rs = [1, 2, 5, 10, 20], W = 360, rowH = 40, H = 24 + rs.length * rowH, X0 = 92, BW = W - X0 - 54;
+    let s = T(4, 14, '每筆冒險比例', C.tx, 'start', 12) + T(W - 4, 14, '連賠 10 次後剩', C.tx, 'end', 12);
+    rs.forEach((r, i) => {
+      const left = Math.pow(1 - r / 100, 10), y = 26 + i * rowH, col = left > 0.75 ? C.dn : left > 0.5 ? C.go : C.up;
+      s += T(4, y + 18, r + '%', C.wh, 'start', 15, 700) + `<rect x="${X0}" y="${y + 4}" width="${BW}" height="20" rx="4" fill="${C.ln}" opacity=".5"/><rect x="${X0}" y="${y + 4}" width="${(BW * left).toFixed(1)}" height="20" rx="4" fill="${col}"/>` + T(W - 4, y + 19, Math.round(left * 100) + '%', col, 'end', 14, 700);
+    });
+    return svg(W, H, s, '每筆冒險比例與連續虧損後資金');
+  };
+  const riskLesson = riskBars() + `<p class="muted">再好的策略也會連續賠。每筆只冒 1～2% 的資金，連賠 10 次還剩 8 成以上；每筆冒 20%，連賠 10 次只剩約 1 成，幾乎無法翻身。</p>
+    <h4>六條基本風控</h4><ul>
+      <li><b>先決定最多賠多少，再決定做幾口</b>：單筆最大虧損建議不超過總資金的 1～2%。沒有買保護的賣方，用「指數跌或漲 20%（約兩根跌停）」來估虧損，不能只看收到的權利金。</li>
+      <li><b>保證金不要用滿</b>：使用率控制在 30～40% 以下。行情不利時保證金會變多，跌破維持保證金就會被追繳，來不及補就會被砍倉。</li>
+      <li><b>能用價差就少裸賣</b>：賣 Put 時多買一個更低的 Put（牛市賣權價差），最大虧損就固定了，權利金少收一點，換來晚上睡得著。</li>
+      <li><b>停損事先設好</b>：常見的做法是虧損達收到權利金的 2 倍就出場，或賣出那隻腳的 Delta 到 0.35（快被打到價平）就處理；不要盤中臨時決定。</li>
+      <li><b>賺到 5～7 成就先落袋</b>：最後幾天剩下的權利金很少，但 Gamma 風險最大，不值得為最後一點點冒大險。</li>
+      <li><b>事件與連假前減碼</b>：美國 CPI、FOMC、台股長假前後最容易跳空，夜盤也可能直接打穿停損。</li></ul>
+    <p>網站「策略」頁的<b>風控計算機</b>會依你輸入的資金，算出每個組合建議最多做幾組、停損停利的權利金價位與指數價位；總覽頁的<b>風控提醒</b>會提示到期天數、波動率與連假等風險。</p>`;
   const list = [['a', '四種基本部位', basic], ['b', '價內、價平、價外', itm()], ['c', '權利金是怎麼組成的', premium() + '<p><b>內含價值</b>是現在就履約能拿到的部分；<b>時間價值</b>是為「未來還可能變有利」付的錢，通常價平最多，到期時歸零。</p>'],
     ['d', '什麼時候、用什麼結算', settle() + '<p>台指選用<b>加權指數</b>結算，不是台指期。到期日取 13:00～13:30 指數的簡單平均，價內自動履約、現金交割。</p>'],
     ['e', '勝率不等於賺錢', ev()], ['s', 'Sharpe 與 Sortino：賺得穩不穩', sharpe], ['f', '波動率與 σ 區間', bell() + '<p><b>IV</b> 是市場價格隱含的未來波動；<b>HV</b> 是過去實際的波動。IV 越高，權利金越貴，區間也越寬。</p>'],
     ['g', '時間價值會加速流失', theta()], ['h', '動手玩：價格與 Greeks', explorer + `<div class="lgk">${greeks.map(g => `<div><b>${g[0]}</b><span>${g[1]}</span><small>${g[2]}</small></div>`).join('')}</div>`],
     ['i', '策略圖鑑', strats], ['j', '賣方為什麼要保證金', margin() + '<p>買方最多賠權利金，不用保證金。賣方虧損可能遠大於權利金，所以要繳保證金；行情不利時還可能被追繳。組成<b>價差</b>後虧損有限，保證金通常也較低。</p>'],
-    ['k', '常見誤解', myths.map(m => `<details class="lq"><summary>${m[0]}</summary><p>${m[1]}</p></details>`).join('')], ['l', '怎麼看待這個網站的數字', honest]];
+    ['r', '風控怎麼做', riskLesson], ['k', '常見誤解', myths.map(m => `<details class="lq"><summary>${m[0]}</summary><p>${m[1]}</p></details>`).join('')], ['l', '怎麼看待這個網站的數字', honest]];
   root.innerHTML = `<nav class="ltoc">${list.map((x, i) => `<button data-l="${x[0]}">${i + 1}. ${x[1]}</button>`).join('')}</nav>` + list.map((x, i) => sec(x[0], i + 1, x[1], x[2])).join('') + '<p class="muted">本頁為投資教育內容，圖中數字都是範例，不是行情，也不是投資建議。</p>';
   root.querySelector('.ltoc').addEventListener('click', e => { const b = e.target.closest('button'); if (b) document.getElementById('L' + b.dataset.l).scrollIntoView({ behavior: 'smooth', block: 'start' }); });
 
