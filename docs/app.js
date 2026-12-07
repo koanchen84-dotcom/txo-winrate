@@ -438,6 +438,9 @@
       ${lineSvg(st.ser.map(x => x.d), [{ v: st.ser.map(x => x.iv * 100), col: 'var(--accent)' }, { v: st.rv.map(x => x * 100), col: 'var(--accent2)', w: 1.5 }], { label: 'IV 與事後實際波動', fmt: v => v.toFixed(0) + '%' })}
       <div class="legend"><i class="lg" style="background:var(--accent)"></i>隱含波動率 IV <i class="lg" style="background:var(--accent2)"></i>之後實際發生的波動</div>`;
   }
+  let btMetric = 'win';
+  const wan = (v, sg) => (sg && v > 0 ? '+' : '') + (Math.abs(v) >= 1e4 ? (v / 1e4).toFixed(1) + '萬' : f0(v));
+  const STOP_SHORT = { none: '不停損', x1: '賠 1 倍', x2: '賠 2 倍', x3: '賠 3 倍', touch: '越過賣價' };
   const btParams = () => ({ strat: ($('btStrat').querySelector('.on') || {}).dataset?.s || 'sp', dte: +$('btDte').value, delta: +$('btDelta').value, width: +$('btWidth').value, kind: $('btKind').value, stop: $('btStop').value });
   function renderHistBt() {
     const el = $('btHOut'); if (!el) return;
@@ -449,13 +452,22 @@
     const st = (t, v, d, c) => `<div class="bst"><div class="t">${t}</div><div class="v ${c || ''}">${v}</div><div class="d">${d || ''}</div></div>`, y = v => f0(v * Hist.MULT);
     const worst = r.trades.slice().sort((a, b) => a.pnl - b.pnl).slice(0, 5);
     // 勝率熱力圖：顏色＝勝率，下方小字＝平均每筆（元）；點一格就套用該設定
-    const g = Hist.grid(p), ws = g.flat().filter(c => c.n).map(c => c.win), wlo = Math.min(...ws), whi = Math.max(...ws), heat = w => { const x = whi > wlo ? (w - wlo) / (whi - wlo) : 1; return `hsl(${Math.round(x * 120)} 50% ${26 + x * 6}%)`; };
-    const hm = `<h4 class="subh">勝率地圖：Delta × 進場天數（${$('btStrat').querySelector('.on')?.textContent || ''}・${Hist.STOPS[p.stop]}，點格子看細節）</h4>
-      <div class="table-wrap"><table class="btmap"><thead><tr><th>進場＼Delta</th>${Hist.DELTAS.map(x => `<th>${x.toFixed(2)}</th>`).join('')}</tr></thead><tbody>${g.map(rw => `<tr><th>前 ${rw[0].dte} 天</th>${rw.map(c => c.n ? `<td data-dte="${c.dte}" data-delta="${c.delta}" class="${c.dte === p.dte && c.delta === p.delta ? 'sel' : ''}" style="background:${heat(c.win)}" title="${c.n} 筆・平均 ${sgnTxt(c.mean * Hist.MULT)} 元・最慘 ${f0(c.worst * Hist.MULT)} 元"><b>${pct(c.win, 0)}</b><small>${c.mean < 0 ? '⚠' : ''}${sgnTxt(c.mean * Hist.MULT)}</small><small>${c.n} 筆</small></td>` : '<td class="na">—</td>').join('')}</tr>`).join('')}</tbody></table></div>
-      <p class="note" style="padding:0;margin:4px 0 10px">格子顏色是這張表內的相對勝率（越綠越高、越紅越低，範圍 ${pct(wlo, 0)}～${pct(whi, 0)}）；第二行是<b>平均每筆損益（元／組）</b>。勝率高但平均為負，代表「小賺多次、大賠一次」，要特別小心。</p>`;
-    const row = t => `<tr><td>${Hist.ds(t.e).slice(2).replace(/-/g, '/')}<small>${t.c}・${Hist.ds(t.d).slice(5).replace('-', '/')} 進場</small></td><td>${t.legs}</td><td>${f0(t.credit, 1)}</td><td>${f0(t.S)}</td><td class="${cls(t.pnl)}">${sgnTxt(t.pnl, 1)}<small>${sgnTxt(t.pnl * Hist.MULT)} 元</small>${t.stop ? `<small class="muted">🛑 ${Hist.ds(t.stop.d).slice(5).replace('-', '/')} 停損（不停損 ${sgnTxt(t.holdPnl, 0)} 點）</small>` : ''}</td></tr>`;
-    const thead = '<thead><tr><th>到期</th><th>組合</th><th>收權利金</th><th>結算價</th><th>損益（點）</th></tr></thead>';
-    el.innerHTML = hm + `<h4 class="subh">選定設定：進場前 ${p.dte} 天、Delta ${p.delta.toFixed(2)}、${Hist.STOPS[p.stop]}</h4><div class="bstats">
+    const g = Hist.grid(p), cells = g.flat().filter(c => c.n), isWin = btMetric === 'win';
+    const ws = cells.map(c => c.win), wlo = Math.min(...ws), whi = Math.max(...ws), mx = Math.max(1, ...cells.map(c => Math.abs(c.mean)));
+    // 勝率用藍色深淺（避免和漲紅跌綠混淆）；平均損益沿用台股慣例：賺＝紅、賠＝綠
+    const bg = c => { if (isWin) { const x = whi > wlo ? (c.win - wlo) / (whi - wlo) : 1; return `rgba(64,128,255,${(0.12 + x * 0.68).toFixed(2)})`; } const a = (0.15 + Math.min(1, Math.abs(c.mean) / mx) * 0.7).toFixed(2); return c.mean >= 0 ? `rgba(246,70,93,${a})` : `rgba(31,191,117,${a})`; };
+    const cell = c => `<td data-dte="${c.dte}" data-delta="${c.delta}" class="${c.dte === p.dte && c.delta === p.delta ? 'sel' : ''}" style="background:${bg(c)}" title="${c.n} 筆・勝率 ${pct(c.win, 0)}・平均 ${sgnTxt(c.mean * Hist.MULT)} 元・最慘 ${f0(c.worst * Hist.MULT)} 元">${isWin ? `<b>${pct(c.win, 0)}</b><small>${c.mean < 0 ? '⚠' : ''}${sgnTxt(c.mean * Hist.MULT)}</small>` : `<b>${sgnTxt(c.mean * Hist.MULT)}</b><small>勝 ${pct(c.win, 0)}</small>`}<small>${c.n} 筆</small></td>`;
+    const hm = `<div class="bth-h"><h4 class="subh">地圖：Delta × 進場天數<small>（${$('btStrat').querySelector('.on')?.textContent || ''}・${Hist.STOPS[p.stop]}）</small></h4><div class="seg sm" id="btMetric"><button data-m="win" class="${isWin ? 'on' : ''}">看勝率</button><button data-m="mean" class="${isWin ? '' : 'on'}">看平均賺賠</button></div></div>
+      <div class="table-wrap"><table class="btmap"><thead><tr><th>進場＼Delta</th>${Hist.DELTAS.map(x => `<th>${x.toFixed(2)}</th>`).join('')}</tr></thead><tbody>${g.map(rw => `<tr><th>前 ${rw[0].dte} 天</th>${rw.map(c => c.n ? cell(c) : '<td class="na">—</td>').join('')}</tr>`).join('')}</tbody></table></div>
+      <p class="note" style="padding:0;margin:4px 0 10px">👆 <b>點任一格</b>，下面就顯示那個組合的完整結果（表格可左右滑）。${isWin ? `藍色越深＝勝率越高（${pct(wlo, 0)}～${pct(whi, 0)}）；第二行是平均每筆賺賠（元／組），⚠ 代表<b>勝率高但平均是賠的</b>：小賺多次、大賠一次。` : '紅色＝平均賺錢、綠色＝平均賠錢（顏色越深金額越大），單位：元／組。'}</p>`;
+    const row = t => `<tr><td>${Hist.ds(t.e).slice(2).replace(/-/g, '/')}<small>${Hist.ds(t.d).slice(5).replace('-', '/')} 進場・結算 ${f0(t.S)}</small>${t.stop ? `<small class="stp">⛔ ${Hist.ds(t.stop.d).slice(5).replace('-', '/')} 停損出場</small>` : ''}</td><td>${t.legs.replace(/、/g, '<br>')}<small>收 ${f0(t.credit, 1)} 點</small></td><td class="${cls(t.pnl)}">${sgnTxt(t.pnl, 0)} 點<small>${sgnTxt(t.pnl * Hist.MULT)} 元</small>${t.stop ? `<small class="muted">不停損 ${sgnTxt(t.holdPnl, 0)}</small>` : ''}</td></tr>`;
+    const thead = '<thead><tr><th>到期</th><th>組合</th><th>損益</th></tr></thead>';
+    const big = r.trades.filter(t => t.pnl < 0).sort((a, b) => a.pnl - b.pnl), gain = r.trades.filter(t => t.pnl > 0).reduce((a, t) => a + t.pnl, 0);
+    let k = 0, acc = 0; while (k < big.length && acc < gain) acc += -big[k++].pnl;
+    const plain = r.total >= 0 ? `過去一年照這個規則做 ${r.n} 次，賺 ${r.trades.filter(t => t.pnl > 0).length} 次，<b class="up">累計賺 ${f0(r.total * Hist.MULT)} 元</b>（每次 1 組）。最慘一次賠 ${f0(-r.worst * Hist.MULT)} 元，要確定自己扛得住。` : `過去一年照這個規則做 ${r.n} 次，賺 ${r.trades.filter(t => t.pnl > 0).length} 次，但<b class="down">累計賠 ${f0(-r.total * Hist.MULT)} 元</b>${k > 0 && k <= 5 ? `——光是最慘的 ${k} 次就把所有獲利吐光` : ''}。`;
+    const cmp = Object.keys(Hist.STOPS).map(s => { const x = s === p.stop ? r : Hist.backtest({ ...p, stop: s }); return x && x.n ? `<tr class="${s === p.stop ? 'sel' : ''}" data-stop="${s}"><td>${STOP_SHORT[s]}</td><td>${pct(x.win, 0)}</td><td class="${cls(x.mean)}">${sgnTxt(x.mean * Hist.MULT)}</td><td class="down">${wan(x.worst * Hist.MULT)}</td><td class="${cls(x.total)}">${wan(x.total * Hist.MULT, 1)}</td></tr>` : ''; }).join('');
+    el.innerHTML = hm + `<h4 class="subh">選定：進場前 ${p.dte} 天・Delta ${p.delta.toFixed(2)}・${Hist.STOPS[p.stop]}</h4>
+      <p class="btplain">${plain}</p><div class="bstats">
         ${st('勝率', pct(r.win, 0), `${r.n} 筆中賺錢的比例`, r.win >= 0.5 ? 'up' : 'down')}
         ${st('平均每筆', `${sgnTxt(r.mean, 1)} 點`, `≈ ${sgnTxt(r.mean * Hist.MULT)} 元／組`, cls(r.mean))}
         ${st('累計損益', `${sgnTxt(r.total * Hist.MULT)} 元`, `每次 1 組，共 ${r.n} 次`, cls(r.total))}
@@ -465,8 +477,10 @@
         ${st('平均收權利金', `${f0(r.avgCredit, 1)} 點`, `≈ ${f0(r.avgCredit * Hist.MULT)} 元（扣成本前）`)}
         ${st('Sharpe／Sortino', `${isFinite(r.sharpe) ? r.sharpe.toFixed(2) : '—'}／${isFinite(r.sortino) ? r.sortino.toFixed(2) : '—'}`, '每筆計算，非年化')}
       </div>
+      <h4 class="subh">同一設定、不同停損方式比較<small>（點一列切換）</small></h4>
+      <div class="table-wrap"><table class="cmp btstop"><thead><tr><th>停損</th><th>勝率</th><th>平均</th><th>最慘</th><th>累計</th></tr></thead><tbody>${cmp}</tbody></table></div>
       <h4 class="subh">累計損益（元，每次 1 組）</h4>
-      ${lineSvg(r.curve.map(x => x.e), [{ v: r.curve.map(x => x.cum * Hist.MULT), col: r.total >= 0 ? 'var(--up)' : 'var(--down)' }], { zero: true, label: '累計損益', fmt: v => Math.abs(v) >= 1e4 ? (v / 1e4).toFixed(0) + '萬' : v.toFixed(0) })}
+      ${lineSvg(r.curve.map(x => x.e), [{ v: r.curve.map(x => x.cum * Hist.MULT), col: 'var(--accent)' }], { zero: true, label: '累計損益', fmt: v => Math.abs(v) >= 1e4 ? (v / 1e4).toFixed(0) + '萬' : v.toFixed(0) })}
       <h4 class="subh">虧最多的 5 筆</h4>
       <div class="table-wrap"><table class="cmp bth">${thead}<tbody>${worst.map(row).join('')}</tbody></table></div>
       <details class="lq"><summary>全部 ${r.n} 筆交易</summary><div class="table-wrap"><table class="cmp bth">${thead}<tbody>${r.trades.slice().reverse().map(row).join('')}</tbody></table></div></details>
@@ -474,7 +488,10 @@
   }
   $('btStrat').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; $('btStrat').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); renderHistBt(); });
   ['btDte', 'btDelta', 'btWidth', 'btKind', 'btStop'].forEach(id => $(id).addEventListener('change', renderHistBt));
-  $('btHOut').addEventListener('click', e => { const td = e.target.closest('td[data-dte]'); if (!td) return; $('btDte').value = td.dataset.dte; $('btDelta').value = String(+td.dataset.delta); renderHistBt(); });
+  $('btHOut').addEventListener('click', e => {
+    const mb = e.target.closest('#btMetric button'); if (mb) { btMetric = mb.dataset.m; renderHistBt(); return; }
+    const sr = e.target.closest('tr[data-stop]'); if (sr) { $('btStop').value = sr.dataset.stop; renderHistBt(); return; }
+    const td = e.target.closest('td[data-dte]'); if (!td) return; $('btDte').value = td.dataset.dte; $('btDelta').value = String(+td.dataset.delta); renderHistBt(); });
   Hist.load().then(() => { if (S.R) { renderIvHist(S.R); renderRiskAlert(S.R); } renderHistBt(); });
   // 總覽的風控提醒：到期天數、波動率、當日大波動、連假、個人資金設定
   function renderRiskAlert(R) {

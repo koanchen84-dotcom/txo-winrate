@@ -366,3 +366,16 @@ table.btmap td small{display:block;font-size:10px;opacity:.85}
 table.btmap td.sel{outline:2px solid #fff;outline-offset:-1px}
 table.btmap td.na{background:var(--card2,#1b1f27);color:var(--muted);cursor:default}
 .table-wrap:has(> table.btmap){max-height:none}
+#btStrat button{white-space:nowrap}
+@media (max-width:760px){#btStrat{display:grid;grid-template-columns:repeat(3,1fr)} #btStrat button:nth-child(n+4){border-top:1px solid var(--line)} #btStrat button:nth-child(4){border-left:0}}
+.bth-h{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px}
+.bth-h .seg{width:auto;display:inline-flex}
+.subh small{font-weight:400;color:var(--muted);font-size:11.5px}
+.btplain{margin:4px 0 8px;padding:8px 10px;border-radius:8px;background:var(--card2);font-size:13px;line-height:1.55}
+table.btstop tr[data-stop]{cursor:pointer} table.btstop tr.sel td{background:rgba(64,128,255,.18);font-weight:600}
+table.btmap td{color:#fff;text-shadow:0 1px 1px rgba(0,0,0,.4)}
+.bth-h .seg button{white-space:nowrap;flex:none;padding:5px 12px}
+table.btstop{font-size:12px} table.btstop td,table.btstop th{padding:6px 5px;white-space:nowrap}
+table.bth{font-size:12px} table.bth td,table.bth th{padding:6px 5px}
+table.bth td small.stp{color:#f0a020}
+table.btstop td,table.btstop th{padding:6px 3px}

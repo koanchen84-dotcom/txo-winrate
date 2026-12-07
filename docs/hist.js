@@ -73,7 +73,7 @@ const Hist = (() => {
     }
     const iv = call ? Math.max(F - k, 0) : Math.max(k - F, 0); return { k, s: iv, b: 0, a: 0 };   // 超出資料範圍：深價外≈0、深價內≈內含價值
   }
-  const STOPS = { none: '不停損', x1: '虧損達收取權利金 1 倍', x2: '虧損達 2 倍', x3: '虧損達 3 倍', touch: '指數收盤越過賣出履約價' };
+  const STOPS = { none: '不停損', x1: '賠 1 倍權利金停損', x2: '賠 2 倍權利金停損', x3: '賠 3 倍權利金停損', touch: '指數越過賣出價停損' };
   const optCache = new WeakMap();   // 每筆報價快照的 Delta 只算一次（熱力圖會重複回測）
   const DTES = [1, 2, 3, 4, 5, 7, 10, 15, 20], DELTAS = [0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5];
   // 勝率熱力圖：同一策略、不同進場天數 × Delta
