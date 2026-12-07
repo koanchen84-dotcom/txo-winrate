@@ -239,7 +239,13 @@
     drawActive(); updateURL();
   }
   document.querySelectorAll('[data-tab]').forEach(b => b.addEventListener('click', () => setTab(b.dataset.tab)));
-  document.addEventListener('click', e => { const g = e.target.closest('[data-goto]'); if (g) setTab(g.dataset.goto); });
+  // 跳到某張卡：先切分頁，再捲到該卡（data-jump＝卡片 id；網址 ?go=bt 也可直接開回測）
+  const jumpTo = id => { const el = $(id); if (el) requestAnimationFrame(() => el.scrollIntoView({ behavior: 'smooth', block: 'start' })); };
+  document.addEventListener('click', e => {
+    const g = e.target.closest('[data-goto]'); if (g) setTab(g.dataset.goto);
+    const j = e.target.closest('[data-jump]'); if (j) jumpTo(j.dataset.jump);
+  });
+  { const go = new URLSearchParams(location.search).get('go'), map = { bt: 'btCard', risk: 'builder', rank: 'rank' }; if (map[go]) { setTab('strat'); let n = 0; const tick = setInterval(() => { if ((S.R && Hist.ready() && $('btHOut').querySelector('.bstats')) || ++n > 30) { clearInterval(tick); setTimeout(() => $(map[go]).scrollIntoView({ block: 'start', behavior: 'instant' }), 150); } }, 300); } }
 
   function scoreLabel(s) {
     if (s >= 0.45) return { t: '強勢偏多', c: 'bull' }; if (s >= 0.15) return { t: '偏多', c: 'bull' };

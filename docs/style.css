@@ -379,3 +379,8 @@ table.btstop{font-size:12px} table.btstop td,table.btstop th{padding:6px 5px;whi
 table.bth{font-size:12px} table.bth td,table.bth th{padding:6px 5px}
 table.bth td small.stp{color:#f0a020}
 table.btstop td,table.btstop th{padding:6px 3px}
+.jumpnav{display:flex;gap:6px;overflow-x:auto;padding:2px 0 10px;scrollbar-width:none}
+.jumpnav::-webkit-scrollbar{display:none}
+.jumpnav button{flex:none;white-space:nowrap;background:var(--card2);color:var(--fg,#e6e6e6);border:1px solid var(--line);border-radius:999px;padding:6px 12px;font-size:12.5px;font-family:inherit;cursor:pointer}
+.jumpnav button.hot{border-color:var(--accent);color:var(--accent);font-weight:700}
+#strategies,#rank,#btCard,#builder,#distCard{scroll-margin-top:72px}
