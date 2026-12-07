@@ -349,3 +349,10 @@ td.q-model,span.q-model{color:var(--muted);font-style:italic;opacity:.75}
 .riskbox input{background:var(--card);border:1px solid var(--line);color:var(--text);border-radius:9px;padding:8px 10px;font-size:16px;font-family:inherit;min-width:0;width:100%}
 @media (min-width:761px){ .riskbox .idea-f{display:grid;grid-template-columns:repeat(3,1fr);gap:10px} }
 @media (max-width:760px){ .riskbox .idea-f{display:grid;grid-template-columns:1fr 1fr;gap:8px} .riskbox .idea-f .ctl:first-child{grid-column:1/-1} }
+/* 滑價風險標示 */
+.slip{display:inline-block;font-size:11px;font-weight:700;border-radius:6px;padding:1px 6px;margin-left:4px;white-space:nowrap;vertical-align:middle}
+.slip.hi{background:rgba(246,70,93,.16);color:#ff6b7f}
+.slip.md{background:rgba(255,183,43,.16);color:var(--gold,#ffb72b)}
+#chain td.sl-hi,#chain td.sl-md{position:relative}
+#chain td.sl-hi::before,#chain td.sl-md::before{content:"";position:absolute;left:0;top:0;border-style:solid;border-width:7px 7px 0 0;border-color:#ff6b7f transparent transparent transparent}
+#chain td.sl-md::before{border-color:#ffb72b transparent transparent transparent}

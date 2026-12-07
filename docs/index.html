@@ -12,7 +12,7 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon.svg">
 <title>台指選擇權 履約價勝率分析</title>
-<link rel="stylesheet" href="style.css?v=36">
+<link rel="stylesheet" href="style.css?v=37">
 </head>
 <body>
 <header class="appbar">
@@ -78,7 +78,7 @@
         </table>
       </div>
       <div class="legend mt"><span class="chip hi">≥ 門檻</span><span class="chip edge">模型優於市場 ≥3%</span><span class="chip atm">價平</span><span class="mk cw">C牆</span><span class="mk pw">P牆</span><span class="mk mp">痛點</span><span class="mk sr">關鍵價</span></div>
-      <p class="note">勝率格：粗字＝技術模型勝率、細字＝市場隱含勝率，底條長度＝勝率。未平倉底條＝相對大小。期望值單位：點（1 點 = 50 元）。點一下格子看細節。<br>權利金＝收盤委買／委賣的中價；<span class="q-settle">灰色</span>＝價差太大或缺報價，改用結算價；<span class="q-model">斜體</span>＝沒有市場報價，模型估價。賣方勝率與期望值以委買價（實際賣得到的價）計算，買方以委賣價計算。</p>
+      <p class="note">勝率格：粗字＝技術模型勝率、細字＝市場隱含勝率，底條長度＝勝率。未平倉底條＝相對大小。期望值單位：點（1 點 = 50 元）。點一下格子看細節。<br>權利金＝收盤委買／委賣的中價；<span class="q-settle">灰色</span>＝價差太大或缺報價，改用結算價；<span class="q-model">斜體</span>＝沒有市場報價，模型估價。權利金格左上角<span class="slip hi">紅角</span>＝滑價風險高（買賣價差 ≥20% 或缺報價）、<span class="slip md">黃角</span>＝滑價風險中（價差 ≥10% 或當日成交 < 10 口），下單建議用限價單。賣方勝率與期望值以委買價（實際賣得到的價）計算，買方以委賣價計算。</p>
     </div>
   </div>
 
@@ -167,10 +167,10 @@
 <div id="loading" class="loading"><div class="spinner"></div><p>正在讀取期交所最新資料…</p></div>
 <div id="tooltip" class="tooltip"></div>
 
-<script src="model.js?v=36"></script>
-<script src="charts.js?v=36"></script>
-<script src="review.js?v=36"></script>
-<script src="learn.js?v=36"></script>
-<script src="app.js?v=36"></script>
+<script src="model.js?v=37"></script>
+<script src="charts.js?v=37"></script>
+<script src="review.js?v=37"></script>
+<script src="learn.js?v=37"></script>
+<script src="app.js?v=37"></script>
 </body>
 </html>

@@ -609,16 +609,16 @@
       const gC = M.greeks(R.F, r.k, R.T, R.sigK(r.k), true), gP = M.greeks(R.F, r.k, R.T, R.sigK(r.k), false);
       const xC = S.margin ? `<br>賣出保證金 ${f0(mC)} 元（報酬率 ${pct(r.cs * M.MULT / mC, 1)}）<br>Theta ${f0(gC.theta, 1)} 點/日・Vega ${f0(gC.vega, 1)} 點/1%IV` : '';
       const xP = S.margin ? `<br>賣出保證金 ${f0(mP)} 元（報酬率 ${pct(r.ps * M.MULT / mP, 1)}）<br>Theta ${f0(gP.theta, 1)} 點/日・Vega ${f0(gP.vega, 1)} 點/1%IV` : '';
-      const tC = `<b>${f0(r.k)} Call</b><br>權利金 ${f0(r.cp, 1)}${srcTxt(r.cSrc, C)}<br>賣出（委買）${f0(r.cs, 1)}・買進（委賣）${f0(r.cb, 1)}<br>賣方損益兩平 ${f0(r.k + r.cs)}<br>到期價外機率 ${pct(r.otmC)}<br>賣方勝率 模型 ${pct(r.scW)} / 市場 ${pct(r.scM)}<br>買方勝率 模型 ${pct(r.bcW)} / 市場 ${pct(r.bcM)}<br>賣方期望值 ${sgnTxt(r.scEV, 1)} 點（${sgnTxt(r.scEV * 50)} 元）<br>未平倉 ${f0(C.oi || 0)}・成交 ${f0(C.vol || 0)}${xC}`;
-      const tP = `<b>${f0(r.k)} Put</b><br>權利金 ${f0(r.pp, 1)}${srcTxt(r.pSrc, P)}<br>賣出（委買）${f0(r.ps, 1)}・買進（委賣）${f0(r.pb, 1)}<br>賣方損益兩平 ${f0(r.k - r.ps)}<br>到期價外機率 ${pct(r.otmP)}<br>賣方勝率 模型 ${pct(r.spW)} / 市場 ${pct(r.spM)}<br>買方勝率 模型 ${pct(r.bpW)} / 市場 ${pct(r.bpM)}<br>賣方期望值 ${sgnTxt(r.spEV, 1)} 點（${sgnTxt(r.spEV * 50)} 元）<br>未平倉 ${f0(P.oi || 0)}・成交 ${f0(P.vol || 0)}${xP}`;
+      const tC = `<b>${f0(r.k)} Call</b><br>權利金 ${f0(r.cp, 1)}${srcTxt(r.cSrc, C)}<br>賣出（委買）${f0(r.cs, 1)}・買進（委賣）${f0(r.cb, 1)}<br>賣方損益兩平 ${f0(r.k + r.cs)}<br>到期價外機率 ${pct(r.otmC)}<br>賣方勝率 模型 ${pct(r.scW)} / 市場 ${pct(r.scM)}<br>買方勝率 模型 ${pct(r.bcW)} / 市場 ${pct(r.bcM)}<br>賣方期望值 ${sgnTxt(r.scEV, 1)} 點（${sgnTxt(r.scEV * 50)} 元）<br>未平倉 ${f0(C.oi || 0)}・成交 ${f0(C.vol || 0)}${xC}${slipTxt(C) ? '<br><span class=down>⚠ ' + slipTxt(C) + '</span>' : ''}`;
+      const tP = `<b>${f0(r.k)} Put</b><br>權利金 ${f0(r.pp, 1)}${srcTxt(r.pSrc, P)}<br>賣出（委買）${f0(r.ps, 1)}・買進（委賣）${f0(r.pb, 1)}<br>賣方損益兩平 ${f0(r.k - r.ps)}<br>到期價外機率 ${pct(r.otmP)}<br>賣方勝率 模型 ${pct(r.spW)} / 市場 ${pct(r.spM)}<br>買方勝率 模型 ${pct(r.bpW)} / 市場 ${pct(r.bpM)}<br>賣方期望值 ${sgnTxt(r.spEV, 1)} 點（${sgnTxt(r.spEV * 50)} 元）<br>未平倉 ${f0(P.oi || 0)}・成交 ${f0(P.vol || 0)}${xP}${slipTxt(P) ? '<br><span class=down>⚠ ' + slipTxt(P) + '</span>' : ''}`;
       const itmC = r.k < R.F ? 'itm' : '', itmP = r.k > R.F ? 'itm' : '';
       const dTxt = (o) => isFinite(o.delta) ? o.delta.toFixed(3) + (o.dEst ? '*' : '') : '-';
       return `<tr class="${r === atmK ? 'atm' : ''}">
-        ${oiCell(C.oi, 'c', itmC)}<td class="${itmC} ${C.live ? 'lv' : ''} q-${r.cSrc}">${f0(r.cp, 1)}</td><td class="${itmC}">${dTxt(C)}</td>
+        ${oiCell(C.oi, 'c', itmC)}<td class="${itmC} ${C.live ? 'lv' : ''} q-${r.cSrc} sl-${(slipOf(C) || {}).lv || 'na'}">${f0(r.cp, 1)}</td><td class="${itmC}">${dTxt(C)}</td>
         ${winCell(r.bcW, r.bcM, tC, 'buy')}${winCell(r.scW, r.scM, tC, 'sell')}${evCell(r.scEV)}
         <td class="k">${f0(r.k)}${marks.join('')}</td>
         ${evCell(r.spEV)}${winCell(r.spW, r.spM, tP, 'sell')}${winCell(r.bpW, r.bpM, tP, 'buy')}
-        <td class="${itmP}">${dTxt(P)}</td><td class="${itmP} ${P.live ? 'lv' : ''} q-${r.pSrc}">${f0(r.pp, 1)}</td>${oiCell(P.oi, 'p', itmP)}
+        <td class="${itmP}">${dTxt(P)}</td><td class="${itmP} ${P.live ? 'lv' : ''} q-${r.pSrc} sl-${(slipOf(P) || {}).lv || 'na'}">${f0(r.pp, 1)}</td>${oiCell(P.oi, 'p', itmP)}
       </tr>`;
     }).join('');
     if (S.chainCode !== R.c.code) { S.chainCode = R.c.code; S.scrolled = false; }   // 只在換契約時自動捲到價平，即時刷新不打斷瀏覽
@@ -629,6 +629,18 @@
   // ---------- 各到期日最佳風險調整報酬（Sharpe / Sortino）----------
   // 以技術模型的到期分布計算每個候選組合到期損益的期望值、標準差與下檔標準差（目標 0）。
   // Sharpe = 期望值 ÷ 標準差；Sortino = 期望值 ÷ 下檔標準差。都是「單筆持有到期」的比率，不年化。
+  // 滑價風險：依收盤委買委賣價差與成交量分級。hi＝高、md＝中、lo＝正常
+  // 價差相對中價 ≥20%（且至少 3 點）或 ≥30 點 → 高；≥10%（且至少 2 點）、≥15 點或當日成交 < 10 口 → 中
+  const slipOf = o => {
+    if (!o) return null;
+    if (!(o.bid > 0 && o.ask > 0 && o.ask >= o.bid)) return { lv: 'hi', sp: NaN, rel: NaN, cost: NaN, thin: true };
+    const sp = o.ask - o.bid, rel = sp / ((o.ask + o.bid) / 2), thin = o.vol !== undefined && !(o.vol >= 10);
+    const lv = (rel >= 0.2 && sp >= 3) || sp >= 30 ? 'hi' : (rel >= 0.1 && sp >= 2) || sp >= 15 || thin ? 'md' : 'lo';
+    return { lv, sp, rel, cost: sp / 2 * M.MULT, thin };
+  };
+  const slipName = lv => lv === 'hi' ? '滑價風險高' : '滑價風險中';
+  const slipTxt = o => { const s = slipOf(o); if (!s || s.lv === 'lo') return ''; return isFinite(s.sp) ? `${slipName(s.lv)}：價差 ${f0(s.sp, 1)} 點（${pct(s.rel, 0)}）${s.thin ? '、成交清淡' : ''}，用市價單約多付 ${f0(s.cost)} 元／口` : `${slipName(s.lv)}：缺委買或委賣報價，可能成交不到或成交價很差`; };
+  const slipTag = o => { const s = slipOf(o); return s && s.lv !== 'lo' ? `<span class="slip ${s.lv}">⚠ ${slipName(s.lv)}</span>` : ''; };
   const FEE_PER_LOT = 35;   // 手續費每口估計（元），各券商不同
   // 權利金報價時點：本機即時模式顯示報價時間，否則為資料日收盤
   const pxWhen = R => R.live ? `即時 ${(S.liveStr && S.liveStr.time) || ''} ` : `${String(R.dataDate || '').replace(/.*?(\d{2})-?(\d{2})$/, '$1/$2')} 收盤`;
@@ -643,7 +655,7 @@
       if (!(q.bid >= 1 && q.ask >= q.bid && q.ask - q.bid <= Math.max(5, 0.3 * (q.bid + q.ask) / 2))) continue;
       if (!(q.vol > 0)) continue;   // 當日沒有成交的履約價不列入（掛單可能等不到成交）
       const v = new Float64Array(G); for (let j = 0; j < G; j++) v[j] = t === 'C' ? Math.max(X[j] - r.k, 0) : Math.max(r.k - X[j], 0);
-      legs.push({ t, k: r.k, bid: q.bid, ask: q.ask, v });
+      legs.push({ t, k: r.k, bid: q.bid, ask: q.ask, vol: q.vol, v });
     }
     const px = (l, q) => q < 0 ? l.bid : l.ask;
     const at = (t, k) => legs.find(l => l.t === t && l.k === k);
@@ -695,7 +707,7 @@
       S.rankKey = key; S.rank = [];
       for (const c of S.opts.list.slice(0, 8)) { try { const R = c.code === S.R.c.code ? S.R : compute(c.code); S.rank.push({ c, R, r: riskRank(R) }); } catch (e) { console.error(e); } }
     }
-    const def = !!S.rankDef, txt = s => s.parts.map(([l, q]) => `${q < 0 ? '賣' : '買'} ${f0(l.k)}${l.t}`).join('、');
+    const def = !!S.rankDef, txt = s => s.parts.map(([l, q]) => `${q < 0 ? '賣' : '買'} ${f0(l.k)}${l.t}`).join('、') + (() => { const lv = s.parts.map(([l]) => (slipOf(l) || {}).lv); return lv.includes('hi') ? ' <span class="slip hi">⚠ 滑價風險高</span>' : lv.includes('md') ? ' <span class="slip md">⚠ 滑價風險中</span>' : ''; })();
     const lotTxt = s => { const lt = lotsFor(Math.max(0, s.maxL === -Infinity ? -s.stress : -s.maxL) * M.MULT, s.margin); return lt ? `<small class="${lt.n > 0 ? '' : 'down'}">依你的資金最多 ${lt.n > 0 && isFinite(lt.n) ? lt.n : 0} 組</small>` : ''; };
     const loss = s => (s.maxL === -Infinity ? `<span class="down">無上限</span><small>指數 ±20% 賠 ${f0(Math.max(0, -s.stress) * M.MULT / 1e4, 1)} 萬</small>` : f0(-s.maxL, 1))
       + (isFinite(s.margin) && s.margin > 0 ? `<small>保證金 ${f0(s.margin / 1e4, 1)} 萬</small>` : `<small>付權利金，免保證金</small>`) + lotTxt(s);
@@ -728,8 +740,8 @@
       return [['原始保證金', `${f0(m.init)} 元（報酬率 <b>${pct(credit * M.MULT / m.init, 1)}</b>）`], ['維持保證金', `${f0(m.maint)} 元`]];
     };
     // 市場報價：收盤委買／委賣與中價；沒有合理報價時說明改用哪種價格
-    const qTxt = (o, ref) => (o && o.bid > 0 && o.ask > 0 ? `委買 ${f0(o.bid, 1)}／委賣 ${f0(o.ask, 1)}${o.ask - o.bid > Math.max(5, 0.3 * (o.bid + o.ask) / 2) ? '（<span class="down">價差大，成交價可能較差</span>）' : ''}` : o && o.settle > 0 ? `收盤缺委買或委賣，參考結算價 ${f0(o.settle, 1)}` : `無市場報價，模型估 ${f0(ref, 1)}`)
-      + (o ? `<br><small>${pxWhen(R)}・成交 ${f0(o.vol || 0)} 口・未平倉 ${f0(o.oi || 0)} 口${!(o.vol >= 10) ? '・<span class="down">成交清淡，掛單可能等不到成交</span>' : ''}</small>` : '');
+    const qTxt = (o, ref) => (o && o.bid > 0 && o.ask > 0 ? `委買 ${f0(o.bid, 1)}／委賣 ${f0(o.ask, 1)}` : o && o.settle > 0 ? `收盤缺委買或委賣，參考結算價 ${f0(o.settle, 1)}` : `無市場報價，模型估 ${f0(ref, 1)}`)
+      + (o ? `<br><small>${pxWhen(R)}・成交 ${f0(o.vol || 0)} 口・未平倉 ${f0(o.oi || 0)} 口</small>${slipTxt(o) ? `<br><small class="down">⚠ ${slipTxt(o)}；建議用限價單掛在中價附近</small>` : ''}` : '');
     // 稅費：期交稅＝權利金 × 50 × 0.1%，手續費依券商不同，以每口約 35 元估
     const costRow = prems => { const fee = prems.reduce((a, p) => a + FEE_PER_LOT + p * M.MULT * 0.001, 0), gross = prems.reduce((a, p) => a + p, 0) * M.MULT;
       return ['稅費（估）', `約 ${f0(fee)} 元（期交稅 0.1%＋手續費每口約 ${FEE_PER_LOT} 元，依券商而定）<br>扣除後實收約 <b>${f0(gross - fee)}</b> 元`]; };
@@ -816,7 +828,7 @@
         <select class="typ" data-f="type"><option value="P" ${l.type === 'P' ? 'selected' : ''}>Put</option><option value="C" ${l.type === 'C' ? 'selected' : ''}>Call</option></select>
         <select class="kk" data-f="k">${kOpts}</select>
         <input class="qq" data-f="qty" type="number" min="1" max="50" value="${l.qty}" inputmode="numeric">
-        <span class="pm">${l.side === 'S' ? '賣價' : '買價'} ${f0(prem, 1)}</span>
+        <span class="pm">${l.side === 'S' ? '賣價' : '買價'} ${f0(prem, 1)}</span>${slipTag(r && r.s[l.type])}
         <button class="del" data-del="${i}" title="刪除">✕</button></div>`;
     }).join('') || '<p class="muted">按上方範本或「新增一隻腳」開始組合策略。</p>';
     if (!S.legs.length) { $('bPayoff').innerHTML = ''; $('bStats').innerHTML = ''; renderReview(null); return; }
@@ -984,8 +996,12 @@
     const shorts = legs.filter(l => l.qty < 0), near = t => shorts.filter(l => l.type === t).sort((a, b) => t === 'P' ? b.k - a.k : a.k - b.k)[0];
     const sp = near('P'), sc = near('C'), dp = sp && deltaStop(R, sp), dc = sc && deltaStop(R, sc);
     if (dp || dc) h += st('指數停損參考', [dp ? `跌破 ${f0(dp)}` : '', dc ? `漲破 ${f0(dc)}` : ''].filter(Boolean).join('／'), '賣出腳 Delta 達 0.35（被打到價平附近前先處理）', 'down');
+    const sl = legs.map(l => { const r = rowAt(l.k); return { l, s: slipOf(r && r.s[l.type]) }; });
+    const slipCost = sl.reduce((a, x) => a + (x.s && isFinite(x.s.cost) ? x.s.cost * Math.abs(x.l.qty) : 0), 0), slipBad = sl.filter(x => x.s && x.s.lv !== 'lo');
+    h += st('滑價成本（估）', `約 ${f0(slipCost)} 元`, '用市價單進場約多付（買賣價差的一半）；提前平倉再付一次', slipBad.length ? 'down' : '');
     h += '</div>';
     const warn = [];
+    if (slipBad.length) warn.push(`<b>滑價提醒</b>：${slipBad.map(x => `${f0(x.l.k)}${x.l.type}（${slipName(x.s.lv)}${isFinite(x.s.sp) ? `，價差 ${f0(x.s.sp, 1)} 點` : '，缺報價'}）`).join('、')}。建議用限價單掛在中價附近、分批成交，停損時也可能比預期多賠；可改選成交量較大的履約價。`);
     if (lot && lot.n <= 0) warn.push(`依你的設定（單筆最多賠 ${pct(c.pct, 0)}＝${f0(c.cap * c.pct)} 元），這組風險太大，連 1 組都超過，建議改用價差或更遠的履約價。`);
     if (naked) warn.push('這組有<b>沒買保護的賣出部位</b>，實際虧損可能遠超過上面的估計（跳空、夜盤、極端行情），強烈建議加買外側成價差。');
     if (days <= 2) warn.push(`剩 ${days} 個交易日，<b>Gamma 風險很高</b>，指數小動作就會讓損益大幅變化；賣方建議提早平倉或減碼。`);
