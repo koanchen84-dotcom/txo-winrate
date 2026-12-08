@@ -444,6 +444,49 @@
       ${lineSvg(st.ser.map(x => x.d), [{ v: st.ser.map(x => x.iv * 100), col: 'var(--accent)' }, { v: st.rv.map(x => x * 100), col: 'var(--accent2)', w: 1.5 }], { label: 'IV 與事後實際波動', fmt: v => v.toFixed(0) + '%' })}
       <div class="legend"><i class="lg" style="background:var(--accent)"></i>隱含波動率 IV <i class="lg" style="background:var(--accent2)"></i>之後實際發生的波動</div>`;
   }
+  // 資金曲線：上方累計損益（含不停損對照、每筆賺賠點、最大回落區段），下方回落深度；點／滑過顯示該筆
+  function equityChart(r, p) {
+    const T = r.trades, n = T.length, M = Hist.MULT, W = 360, H1 = 160, H2 = 56, pl = 38, pr = 8, pt = 10, gap = 18, H = pt + H1 + gap + H2 + 18;
+    let cum = 0, hold = 0, peak = 0, pk = -1; const pts = T.map((t, i) => { cum += t.pnl * M; hold += t.holdPnl * M; if (cum > peak) { peak = cum; pk = i; } return { i, t, cum, hold, dd: cum - peak, pk }; });
+    // 最大回落區段：從前高到谷底；之後是否回到前高
+    let mi = -1, mdd = 0; pts.forEach(q => { if (q.dd < mdd) { mdd = q.dd; mi = q.i; } });
+    const from = mi >= 0 ? pts[mi].pk : -1, back = mi >= 0 ? pts.findIndex(q => q.i > mi && q.cum >= (from >= 0 ? pts[from].cum : 0)) : -1;
+    let run = 0, maxRun = 0; T.forEach(t => { run = t.pnl < 0 ? run + 1 : 0; maxRun = Math.max(maxRun, run); });
+    const highs = pts.filter((q, i) => q.cum > 0 && q.cum === Math.max(...pts.slice(0, i + 1).map(x => x.cum))).length;
+    const showHold = p.stop !== 'none', vals = pts.map(q => q.cum).concat(showHold ? pts.map(q => q.hold) : [], [0]);
+    let lo = Math.min(...vals), hi = Math.max(...vals); if (hi === lo) hi = lo + 1; const pad = (hi - lo) * 0.06; lo -= pad; hi += pad;
+    const X = i => pl + (n > 1 ? i / (n - 1) : 0.5) * (W - pl - pr), Y = v => pt + (hi - v) / (hi - lo) * H1;
+    const y2 = pt + H1 + gap, ddLo = Math.min(-1, mdd), Y2 = v => y2 + v / ddLo * H2;
+    const k = v => Math.abs(v) >= 1e4 ? (v / 1e4).toFixed(Math.abs(v) >= 1e5 ? 0 : 1) + '萬' : v.toFixed(0);
+    let s = '';
+    // 最大回落區段底色
+    if (mi >= 0) { const x0 = from >= 0 ? X(from) : pl, x1 = X(mi); s += `<rect x="${x0.toFixed(1)}" y="${pt}" width="${Math.max(2, x1 - x0).toFixed(1)}" height="${H1}" fill="var(--downbg)"/>`; }
+    for (let g = 0; g <= 3; g++) { const v = lo + (hi - lo) * g / 3, y = Y(v); s += `<line x1="${pl}" y1="${y.toFixed(1)}" x2="${W - pr}" y2="${y.toFixed(1)}" stroke="var(--line)"/><text x="${pl - 4}" y="${(y + 3).toFixed(1)}" fill="var(--muted)" font-size="10" text-anchor="end">${k(v)}</text>`; }
+    s += `<line x1="${pl}" y1="${Y(0).toFixed(1)}" x2="${W - pr}" y2="${Y(0).toFixed(1)}" stroke="var(--muted)" stroke-dasharray="3 3"/>`;
+    const path = f => pts.map((q, i) => (i ? 'L' : 'M') + X(i).toFixed(1) + ' ' + Y(f(q)).toFixed(1)).join('');
+    if (showHold) s += `<path d="${path(q => q.hold)}" fill="none" stroke="var(--muted)" stroke-width="1.3" stroke-dasharray="4 3"/>`;
+    s += `<path d="${path(q => q.cum)}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round"/>`;
+    // 每筆：賺＝紅點、賠＝綠點，停損出場加框；最慘 3 筆放大
+    const worst3 = new Set(T.map((t, i) => [t.pnl, i]).sort((a, b) => a[0] - b[0]).slice(0, 3).filter(x => x[0] < 0).map(x => x[1]));
+    pts.forEach((q, i) => { const big = worst3.has(i); s += `<circle cx="${X(i).toFixed(1)}" cy="${Y(q.cum).toFixed(1)}" r="${big ? 4 : 2.3}" fill="${q.t.pnl >= 0 ? 'var(--up)' : 'var(--down)'}" ${q.t.stop ? 'stroke="var(--text)" stroke-width="1"' : ''}/>`; });
+    // 下方：回落深度（離前高多遠）
+    s += `<text x="${pl - 4}" y="${y2 + 8}" fill="var(--muted)" font-size="10" text-anchor="end">0</text><text x="${pl - 4}" y="${y2 + H2}" fill="var(--muted)" font-size="10" text-anchor="end">${k(ddLo)}</text>`;
+    s += `<line x1="${pl}" y1="${y2}" x2="${W - pr}" y2="${y2}" stroke="var(--line)"/>`;
+    s += `<path d="M${X(0).toFixed(1)} ${y2}${pts.map((q, i) => 'L' + X(i).toFixed(1) + ' ' + Y2(q.dd).toFixed(1)).join('')}L${X(n - 1).toFixed(1)} ${y2}Z" fill="var(--downbg)" stroke="var(--down)" stroke-width="1.2"/>`;
+    s += `<text x="${pl}" y="${y2 - 4}" fill="var(--muted)" font-size="10">回落深度（離前高多遠）</text>`;
+    [0, Math.floor((n - 1) / 2), n - 1].filter((v, i, a) => a.indexOf(v) === i).forEach((i, j, a) => { s += `<text x="${X(i).toFixed(1)}" y="${H - 4}" fill="var(--muted)" font-size="10" text-anchor="${a.length === 1 ? 'middle' : ['start', 'middle', 'end'][j]}">${Hist.ds(T[i].e).slice(2).replace(/-/g, '/')}</text>`; });
+    // 觸控區＋游標線
+    const bw = (W - pl - pr) / Math.max(1, n - 1);
+    s += `<line class="eqcur" x1="0" x2="0" y1="${pt}" y2="${y2 + H2}" stroke="var(--text)" stroke-width="1" opacity="0"/>`;
+    pts.forEach((q, i) => { s += `<rect class="eqhit" data-i="${i}" x="${(X(i) - bw / 2).toFixed(1)}" y="${pt}" width="${bw.toFixed(1)}" height="${y2 + H2 - pt}" fill="transparent"/>`; });
+    const info = i => { const q = pts[i], t = q.t; return `<b>${Hist.ds(t.e).slice(2).replace(/-/g, '/')} 到期</b>（第 ${i + 1}／${n} 筆）：這筆 <span class="${cls(t.pnl)}">${sgnTxt(t.pnl * M)} 元</span>${t.stop ? '・⛔停損出場' : ''}，累計 <span class="${cls(q.cum)}">${sgnTxt(q.cum)} 元</span>${q.dd < 0 ? `，離前高 <span class="down">${f0(q.dd)} 元</span>` : '，<span class="up">創新高</span>'}`; };
+    const ddTxt = mi < 0 ? '整段期間累計損益沒有從高點回落過。' : `最大回落 <b class="down">${f0(mdd)} 元</b>：${from >= 0 ? Hist.ds(T[from].e).slice(2).replace(/-/g, '/') + ' 的高點' : '一開始'}掉到 ${Hist.ds(T[mi].e).slice(2).replace(/-/g, '/')}（連續 ${mi - from} 筆），${back >= 0 ? `之後花了 ${back - mi} 筆才回到前高。` : '<b>到現在還沒回到前高</b>。'}`;
+    const sum = `<div class="eqsum"><span>${ddTxt}</span><span>最長連賠 <b>${maxRun}</b> 次・創新高 <b>${highs}</b> 次${showHold ? `・虛線＝不停損（最後 ${sgnTxt(pts[n - 1].hold)} 元）` : ''}</span></div>`;
+    const html = `<div class="eqwrap" data-n="${n}"><svg viewBox="0 0 ${W} ${H}" class="lsvg eqsvg" role="img" aria-label="資金曲線與回落">${s}</svg><div class="eqinfo">${info(n - 1)}</div></div>
+      <div class="legend"><i class="lg" style="background:var(--accent)"></i>累計${showHold ? ' <i class="lg" style="background:var(--muted)"></i>不停損' : ''} <i class="lg" style="background:var(--up);width:6px;height:6px;border-radius:50%"></i>賺 <i class="lg" style="background:var(--down);width:6px;height:6px;border-radius:50%"></i>賠 <i class="lg" style="background:var(--downbg);height:8px"></i>最大回落</div><div class="legend">大點＝最慘 3 筆${showHold ? '・白框＝停損出場' : ''}</div>${sum}`;
+    return { html, info, X: i => X(i), H };
+  }
+  let eqCur = null;
   let btMetric = 'win';
   const wan = (v, sg) => (sg && v > 0 ? '+' : '') + (Math.abs(v) >= 1e4 ? (v / 1e4).toFixed(1) + '萬' : f0(v));
   const STOP_SHORT = { none: '不停損', x1: '賠 1 倍', x2: '賠 2 倍', x3: '賠 3 倍', touch: '越過賣價' };
@@ -485,8 +528,8 @@
       </div>
       <h4 class="subh">同一設定、不同停損方式比較<small>（點一列切換）</small></h4>
       <div class="table-wrap"><table class="cmp btstop"><thead><tr><th>停損</th><th>勝率</th><th>平均</th><th>最慘</th><th>累計</th></tr></thead><tbody>${cmp}</tbody></table></div>
-      <h4 class="subh">累計損益（元，每次 1 組）</h4>
-      ${lineSvg(r.curve.map(x => x.e), [{ v: r.curve.map(x => x.cum * Hist.MULT), col: 'var(--accent)' }], { zero: true, label: '累計損益', fmt: v => Math.abs(v) >= 1e4 ? (v / 1e4).toFixed(0) + '萬' : v.toFixed(0) })}
+      <h4 class="subh">資金曲線（元，每次 1 組）<small>（點／滑過圖看每一筆）</small></h4>
+      ${(eqCur = equityChart(r, p)).html}
       <h4 class="subh">虧最多的 5 筆</h4>
       <div class="table-wrap"><table class="cmp bth">${thead}<tbody>${worst.map(row).join('')}</tbody></table></div>
       <details class="lq"><summary>全部 ${r.n} 筆交易</summary><div class="table-wrap"><table class="cmp bth">${thead}<tbody>${r.trades.slice().reverse().map(row).join('')}</tbody></table></div></details>
@@ -494,7 +537,11 @@
   }
   $('btStrat').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; $('btStrat').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); renderHistBt(); });
   ['btDte', 'btDelta', 'btWidth', 'btKind', 'btStop'].forEach(id => $(id).addEventListener('change', renderHistBt));
+  const eqPick = e => { const h = e.target.closest && e.target.closest('.eqhit'); if (!h || !eqCur) return false; const i = +h.dataset.i, w = h.closest('.eqwrap'), c = w.querySelector('.eqcur'), x = eqCur.X(i).toFixed(1); c.setAttribute('x1', x); c.setAttribute('x2', x); c.setAttribute('opacity', '.5'); w.querySelector('.eqinfo').innerHTML = eqCur.info(i); return true; };
+  $('btHOut').addEventListener('mouseover', eqPick);
+  $('btHOut').addEventListener('pointermove', e => { if (e.pointerType !== 'mouse') { const t = document.elementFromPoint(e.clientX, e.clientY); if (t) eqPick({ target: t }); } });
   $('btHOut').addEventListener('click', e => {
+    if (eqPick(e)) return;
     const mb = e.target.closest('#btMetric button'); if (mb) { btMetric = mb.dataset.m; renderHistBt(); return; }
     const sr = e.target.closest('tr[data-stop]'); if (sr) { $('btStop').value = sr.dataset.stop; renderHistBt(); return; }
     const td = e.target.closest('td[data-dte]'); if (!td) return; $('btDte').value = td.dataset.dte; $('btDelta').value = String(+td.dataset.delta); renderHistBt(); });
