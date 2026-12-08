@@ -121,7 +121,7 @@ const Hist = (() => {
         }
       }
       const breach = legs.some(l => l.q < 0 && (l.t === 'P' ? S < l.o.k : S > l.o.k));
-      trades.push({ d, c, e, F, S, credit, pnl, holdPnl, stop, breach, legs: legs.map(l => `${l.q < 0 ? '賣' : '買'} ${l.o.k}${l.t}`).join('、') });
+      trades.push({ d, c, e, F, S, credit, pnl, holdPnl, stop, breach, L: legs.map(l => ({ type: l.t, k: l.o.k, prem: l.q < 0 ? sellPx(l.o) : buyPx(l.o), qty: l.q })), legs: legs.map(l => `${l.q < 0 ? '賣' : '買'} ${l.o.k}${l.t}`).join('、') });
     }
     trades.sort((a, b) => a.e - b.e || a.d - b.d);
     if (!trades.length) return { trades, n: 0 };

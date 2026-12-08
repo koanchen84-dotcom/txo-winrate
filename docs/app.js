@@ -487,6 +487,19 @@
     return { html, info, X: i => X(i), H };
   }
   let eqCur = null;
+  // 保證金：用期交所「目前」公告的 A/B/C 值，依進場時指數與現在指數的比例縮放（期交所會隨指數與波動調整，歷史值未保存，屬近似）
+  function btMargin(r) {
+    if (!S.margin || !S.R || !(S.R.idxPx > 0)) return null;
+    const base = S.R.idxPx, sc = f => ({ A: { init: S.margin.A.init * f }, B: { init: S.margin.B.init * f }, C: { init: S.margin.C.init * f } });
+    const rows = r.trades.map(t => { const mg = M.positionMargin(t.L, t.F, sc(t.F / base), 'init').total; return { t, mg, roi: mg > 0 ? t.pnl * Hist.MULT / mg : NaN, out: t.stop ? t.stop.d : t.e }; });
+    const ok = rows.filter(x => x.mg > 0); if (!ok.length) return null;
+    // 同時持有：每個交易日加總還沒出場的部位保證金，取最大值＝要準備的資金
+    const days = [...new Set(ok.flatMap(x => [x.t.d, x.out]))].sort((a, b) => a - b);
+    let peak = 0, peakN = 0; for (const d of days) { const open = ok.filter(x => x.t.d <= d && x.out >= d); const m = open.reduce((a, x) => a + x.mg, 0); if (m > peak) { peak = m; peakN = open.length; } }
+    const total = r.total * Hist.MULT, span = Math.max(30, (new Date(Hist.ds(r.to)) - new Date(Hist.ds(ok[0].t.d))) / 864e5);
+    const roiS = ok.map(x => x.roi).sort((a, b) => a - b);
+    return { rows, byTrade: new Map(rows.map(x => [x.t, x])), avg: ok.reduce((a, x) => a + x.mg, 0) / ok.length, meanRoi: ok.reduce((a, x) => a + x.roi, 0) / ok.length, worstRoi: roiS[0], bestRoi: roiS[roiS.length - 1], peak, peakN, ret: total / peak, annual: total / peak * 365 / span, span, date: S.margin.date };
+  }
   let btMetric = 'win';
   const wan = (v, sg) => (sg && v > 0 ? '+' : '') + (Math.abs(v) >= 1e4 ? (v / 1e4).toFixed(1) + '萬' : f0(v));
   const STOP_SHORT = { none: '不停損', x1: '賠 1 倍', x2: '賠 2 倍', x3: '賠 3 倍', touch: '越過賣價' };
@@ -509,8 +522,9 @@
     const hm = `<div class="bth-h"><h4 class="subh">地圖：Delta × 進場天數<small>（${$('btStrat').querySelector('.on')?.textContent || ''}・${Hist.STOPS[p.stop]}）</small></h4><div class="seg sm" id="btMetric"><button data-m="win" class="${isWin ? 'on' : ''}">看勝率</button><button data-m="mean" class="${isWin ? '' : 'on'}">看平均賺賠</button></div></div>
       <div class="table-wrap"><table class="btmap"><thead><tr><th>進場＼Delta</th>${Hist.DELTAS.map(x => `<th>${x.toFixed(2)}</th>`).join('')}</tr></thead><tbody>${g.map(rw => `<tr><th>前 ${rw[0].dte} 天</th>${rw.map(c => c.n ? cell(c) : '<td class="na">—</td>').join('')}</tr>`).join('')}</tbody></table></div>
       <p class="note" style="padding:0;margin:4px 0 10px">👆 <b>點任一格</b>，下面就顯示那個組合的完整結果（表格可左右滑）。${isWin ? `藍色越深＝勝率越高（${pct(wlo, 0)}～${pct(whi, 0)}）；第二行是平均每筆賺賠（元／組），⚠ 代表<b>勝率高但平均是賠的</b>：小賺多次、大賠一次。` : '紅色＝平均賺錢、綠色＝平均賠錢（顏色越深金額越大），單位：元／組。'}</p>`;
-    const row = t => `<tr><td>${Hist.ds(t.e).slice(2).replace(/-/g, '/')}<small>${Hist.ds(t.d).slice(5).replace('-', '/')} 進場・結算 ${f0(t.S)}</small>${t.stop ? `<small class="stp">⛔ ${Hist.ds(t.stop.d).slice(5).replace('-', '/')} 停損出場</small>` : ''}</td><td>${t.legs.replace(/、/g, '<br>')}<small>收 ${f0(t.credit, 1)} 點</small></td><td class="${cls(t.pnl)}">${sgnTxt(t.pnl, 0)} 點<small>${sgnTxt(t.pnl * Hist.MULT)} 元</small>${t.stop ? `<small class="muted">不停損 ${sgnTxt(t.holdPnl, 0)}</small>` : ''}</td></tr>`;
+    const row = t => `<tr><td>${Hist.ds(t.e).slice(2).replace(/-/g, '/')}<small>${Hist.ds(t.d).slice(5).replace('-', '/')} 進場・結算 ${f0(t.S)}</small>${t.stop ? `<small class="stp">⛔ ${Hist.ds(t.stop.d).slice(5).replace('-', '/')} 停損出場</small>` : ''}</td><td>${t.legs.replace(/、/g, '<br>')}<small>收 ${f0(t.credit, 1)} 點</small></td><td class="${cls(t.pnl)}">${sgnTxt(t.pnl, 0)} 點<small>${sgnTxt(t.pnl * Hist.MULT)} 元</small>${roiTxt(t)}${t.stop ? `<small class="muted">不停損 ${sgnTxt(t.holdPnl, 0)}</small>` : ''}</td></tr>`;
     const thead = '<thead><tr><th>到期</th><th>組合</th><th>損益</th></tr></thead>';
+    const mg = btMargin(r), roiTxt = t => { const x = mg && mg.byTrade.get(t); return x && isFinite(x.roi) ? `<small class="${cls(x.roi)}">保證金報酬 ${sgnTxt(x.roi * 100, 0)}%</small>` : ''; };
     const big = r.trades.filter(t => t.pnl < 0).sort((a, b) => a.pnl - b.pnl), gain = r.trades.filter(t => t.pnl > 0).reduce((a, t) => a + t.pnl, 0);
     let k = 0, acc = 0; while (k < big.length && acc < gain) acc += -big[k++].pnl;
     const plain = r.total >= 0 ? `過去一年照這個規則做 ${r.n} 次，賺 ${r.trades.filter(t => t.pnl > 0).length} 次，<b class="up">累計賺 ${f0(r.total * Hist.MULT)} 元</b>（每次 1 組）。最慘一次賠 ${f0(-r.worst * Hist.MULT)} 元，要確定自己扛得住。` : `過去一年照這個規則做 ${r.n} 次，賺 ${r.trades.filter(t => t.pnl > 0).length} 次，但<b class="down">累計賠 ${f0(-r.total * Hist.MULT)} 元</b>${k > 0 && k <= 5 ? `——光是最慘的 ${k} 次就把所有獲利吐光` : ''}。`;
@@ -526,6 +540,17 @@
         ${st('平均收權利金', `${f0(r.avgCredit, 1)} 點`, `≈ ${f0(r.avgCredit * Hist.MULT)} 元（扣成本前）`)}
         ${st('Sharpe／Sortino', `${isFinite(r.sharpe) ? r.sharpe.toFixed(2) : '—'}／${isFinite(r.sortino) ? r.sortino.toFixed(2) : '—'}`, '每筆計算，非年化')}
       </div>
+      ${mg ? `<h4 class="subh">用保證金看報酬<small>（每次 1 組）</small></h4>
+      <p class="btplain">照這個規則做，帳戶最多同時押了 <b>${f0(mg.peak)} 元</b>保證金（同時持有 ${mg.peakN} 組），這段期間${r.total >= 0 ? '賺' : '賠'}了 ${f0(Math.abs(r.total * Hist.MULT))} 元，等於準備的資金${mg.ret <= -1 ? `<b class="down">全部賠光還倒貼</b>（${sgnTxt(mg.ret * 100, 0)}%）` : `報酬率 <b class="${cls(mg.ret)}">${sgnTxt(mg.ret * 100, 1)}%</b>，約年化 <b class="${cls(mg.annual)}">${sgnTxt(mg.annual * 100, 1)}%</b>`}。${mg.worstRoi < -1 ? `<br>⚠ 最慘一筆虧掉<b class="down">保證金的 ${f0(-mg.worstRoi * 100)}%</b>，<b>賠的比押的保證金還多</b>，帳戶要另外準備錢，否則會被追繳或砍倉。` : mg.worstRoi < -0.5 ? `<br>⚠ 最慘一筆虧掉保證金的 ${f0(-mg.worstRoi * 100)}%，行情不利時很可能先被追繳保證金。` : ''}</p>
+      <div class="bstats">
+        ${st('每組保證金', `${wan(mg.avg)} 元`, '進場時原始保證金平均')}
+        ${st('要準備的資金', `${wan(mg.peak)} 元`, `重疊持有最多 ${mg.peakN} 組時`)}
+        ${st('每筆平均報酬', `${sgnTxt(mg.meanRoi * 100, 1)}%`, '損益 ÷ 該筆保證金', cls(mg.meanRoi))}
+        ${st('最慘一筆報酬', `${sgnTxt(mg.worstRoi * 100, 0)}%`, `最好一筆 ${sgnTxt(mg.bestRoi * 100, 0)}%`, 'down')}
+        ${st('期間報酬率', `${sgnTxt(mg.ret * 100, 1)}%`, '累計損益 ÷ 要準備的資金', cls(mg.ret))}
+        ${st('約年化', mg.ret <= -1 ? '—' : `${sgnTxt(mg.annual * 100, 1)}%`, mg.ret <= -1 ? '已賠超過準備的資金' : `以 ${f0(mg.span)} 天換算`, cls(mg.annual))}
+      </div>
+      <p class="note" style="padding:0;margin:4px 0 10px">保證金用期交所目前公告的 A/B/C 值（${mg.date}），依當時指數高低等比例換算；期交所歷史上調整過的值沒有保存，所以是近似。只算進場時的原始保證金，持有期間行情不利時保證金會變高（可能被追繳），這裡沒有模擬。</p>` : ''}
       <h4 class="subh">同一設定、不同停損方式比較<small>（點一列切換）</small></h4>
       <div class="table-wrap"><table class="cmp btstop"><thead><tr><th>停損</th><th>勝率</th><th>平均</th><th>最慘</th><th>累計</th></tr></thead><tbody>${cmp}</tbody></table></div>
       <h4 class="subh">資金曲線（元，每次 1 組）<small>（點／滑過圖看每一筆）</small></h4>
@@ -562,7 +587,7 @@
   }
   function renderOverview() {
     const R = S.R, ts = S.ts, d = R.dist, lab = scoreLabel(ts.score);
-    renderRiskAlert(R); renderIvHist(R);
+    renderRiskAlert(R); renderIvHist(R); if (Hist.ready()) renderHistBt();
     $('gauge').innerHTML = Charts.gauge(ts.score, lab.t);
     $('factorBars').innerHTML = ts.parts.map(p => {
       const w = Math.abs(p.s) * 50, left = p.s >= 0 ? 50 : 50 - w;
