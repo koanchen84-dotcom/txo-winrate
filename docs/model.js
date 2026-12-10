@@ -297,18 +297,47 @@ const M = (() => {
     for (let it = 0; it < 80; it++) { const mid = (lo + hi) / 2; if (black(F, K, T, mid, isCall) > price) hi = mid; else lo = mid; }
     return (lo + hi) / 2;
   }
+  // 報價合理：委買、委賣都有，且價差不超過 max(5 點, 中價 30%)
+  const okQuote = o => !!o && o.bid > 0 && o.ask >= o.bid && o.ask - o.bid <= Math.max(5, 0.3 * (o.bid + o.ask) / 2);
+  // 遠期價：優先用「買權、賣權報價都合理」的履約價，取 K + Call 中價 − Put 中價（最接近價平的 7 檔取中位數）；不足 3 檔才用結算價
   function impliedForward(strikes) {
+    const q = strikes.filter(s => okQuote(s.C) && okQuote(s.P)).map(s => { const cm = (s.C.bid + s.C.ask) / 2, pm = (s.P.bid + s.P.ask) / 2; return { d: Math.abs(cm - pm), f: s.k + cm - pm }; })
+      .sort((a, b) => a.d - b.d).slice(0, 7).map(x => x.f).sort((a, b) => a - b);
+    if (q.length >= 3) return q[Math.floor(q.length / 2)];
     const c = strikes.filter(s => s.C && s.P && s.C.settle > 0 && s.P.settle > 0)
       .map(s => ({ k: s.k, d: Math.abs(s.C.settle - s.P.settle), f: s.k + s.C.settle - s.P.settle }))
       .sort((a, b) => a.d - b.d).slice(0, 3);
     return c.length ? c.reduce((s, x) => s + x.f, 0) / c.length : NaN;
+  }
+  // 買賣權平價校正報價：Call − Put = F − K。收盤時造市商常把某一邊撤掉或拉得很寬，
+  // 用同履約價另一邊的委買／委賣推出合理上下限（容許 3 點誤差），和自己的報價取交集。
+  // 結果寫入 o.eb／o.ea（校正後委買／委賣）、o.fair（合理價）、o.fsrc（mid＝自己報價中價、parity＝平價校正後中價、settle＝結算價）
+  function fairQuotes(strikes, F) {
+    const TOL = 3;
+    for (const s of strikes) for (const isCall of [true, false]) {
+      const o = isCall ? s.C : s.P, q = isCall ? s.P : s.C; if (!o) continue;
+      if (o.delta0 === undefined) o.delta0 = o.delta;   // 期交所官方 Delta（每次重算先還原，夜盤調整時會改用模型 Delta）
+      o.delta = o.delta0; o.dEst = false;
+      const sh = isCall ? F - s.k : s.k - F;
+      let b = o.bid > 0 ? o.bid : 0, a = o.ask > 0 ? o.ask : Infinity;
+      const own = okQuote(o);
+      if (own) { o.eb = o.bid; o.ea = o.ask; o.fair = (o.bid + o.ask) / 2; o.fsrc = 'mid'; continue; }   // 自己的報價已合理就直接用
+      if (q && q.bid > 0 && q.bid + sh - TOL > b) b = q.bid + sh - TOL;
+      if (q && q.ask > 0 && q.ask + sh + TOL < a) a = q.ask + sh + TOL;
+      b = Math.max(0, b);
+      const good = isFinite(a) && a > 0 && a >= b && a - b <= Math.max(5, 0.3 * (a + b) / 2);
+      o.eb = good ? b : NaN; o.ea = good ? a : NaN;
+      if (good) { o.fair = (a + b) / 2; o.fsrc = 'parity'; }
+      else if (o.settle > 0) { const lo = b, hi = isFinite(a) && a >= b ? a : Infinity; o.fair = Math.min(hi, Math.max(lo, o.settle)); o.fsrc = 'settle'; }
+      else { o.fair = NaN; o.fsrc = 'model'; }
+    }
   }
   function smile(strikes, F, T) {
     const pts = [];
     for (const s of strikes) {
       const useCall = s.k >= F, o = useCall ? s.C : s.P;
       if (!o) continue;
-      const iv = impliedVol(o.settle, F, s.k, T, useCall);
+      const iv = impliedVol(o.fair > 0 ? o.fair : o.settle, F, s.k, T, useCall);
       if (iv > 0.03 && iv < 2.5) pts.push({ k: s.k, iv });
     }
     const at = k => {
@@ -478,5 +507,5 @@ const M = (() => {
     return { F, S, p, below, above: X => 1 - below(X), between: (a, b) => below(b) - below(a) };
   }
 
-  return { num, clamp, ymd, toDate, fmtDate, N, isTradingDay, addHolidays, marketDist, parseMargin, shortMargin, positionMargin, greeks, MULT, tradingDaysBetween, parseFutures, parseOptions, indicators, swings, chips, techScore, black, impliedVol, impliedForward, smile, buildDistribution, stdev };
+  return { num, clamp, ymd, toDate, fmtDate, N, isTradingDay, addHolidays, marketDist, parseMargin, shortMargin, positionMargin, greeks, MULT, tradingDaysBetween, parseFutures, parseOptions, indicators, swings, chips, techScore, black, impliedVol, impliedForward, okQuote, fairQuotes, smile, buildDistribution, stdev };
 })();

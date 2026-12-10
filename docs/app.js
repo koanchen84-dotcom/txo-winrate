@@ -135,7 +135,25 @@
     const n = live ? liveDays(c.expiry) : Math.max(1, M.tradingDaysBetween(dataDate, c.expiry)), T = n / 252;
     const strikes = live ? S.liveStr.strikes : c.strikes;
     let F = M.impliedForward(strikes); if (!(F > 0)) F = bars[L].c;
+    M.fairQuotes(strikes, F);   // 買賣權平價校正（缺邊或過寬的收盤報價）
     const sm = M.smile(strikes, F, T);
+    // 夜盤調整：收盤後夜盤台指期已經漲跌時，用各履約價自己的隱含波動率（固定）把收盤權利金重新估價到夜盤價位
+    let night = null;
+    const ns = !live && !S.nightOff && dataDate === bars[L].date ? nightSession() : null;
+    if (ns && Math.abs(ns.c - bars[L].c) >= 1) {
+      const dF = ns.c - bars[L].c, iv = k => { const v = sm.at(k); return v > 0 ? v : sm.atm; };
+      if (iv(F) > 0) {
+        for (const s of strikes) for (const isCall of [true, false]) {
+          const o = isCall ? s.C : s.P; if (!o) continue;
+          const v = iv(s.k); if (!(v > 0)) continue;
+          const sh = M.black(F + dF, s.k, T, v, isCall) - M.black(F, s.k, T, v, isCall);
+          if (o.fair > 0) o.fair = Math.max(0.1, o.fair + sh);
+          if (o.eb >= 0 && o.ea > 0) { o.eb = Math.max(0, o.eb + sh); o.ea = Math.max(o.eb + 0.1, o.ea + sh); }
+          o.nsh = sh; o.delta = NaN;   // 官方 Delta 是收盤時的，夜盤大漲跌後改用模型 Delta
+        }
+        night = { ...ns, dF, F0: F }; F += dF;
+      }
+    }
     const hvA = ind.hv20[L] * Math.sqrt(252), hv60A = ind.hvAt(L, 60) * Math.sqrt(252), pkA = ind.parkVol(L, 20) * Math.sqrt(252);
     const wS = Math.min(1, 20 / n), hvUse = hv60A > 0 ? wS * hvA + (1 - wS) * hv60A : hvA;
     // 波動率＝ATM IV 75% ＋ 校正後 HV 25%，並限制在 IV 的 0.9～1.15 倍之間（IV 是市場對未來波動的共識，通常比歷史波動更準；HV 只用來微調）。
@@ -165,11 +183,12 @@
     const def = $('winDef').value, target = +$('target').value / 100;
     // 權利金貼近市場：委買、委賣都有且價差合理 → 用中價；否則用結算價；都沒有才用模型估價。
     // 賣方實際只賣得到委買價、買方要付委賣價，所以勝率／期望值依買賣方向分別計算。
-    const okQ = o => o && o.bid > 0 && o.ask >= o.bid && o.ask - o.bid <= Math.max(5, 0.3 * (o.bid + o.ask) / 2);
-    const prem = (o, k, isCall) => okQ(o) ? (o.bid + o.ask) / 2 : (o && o.settle > 0) ? o.settle : M.black(F, k, T, sigK(k), isCall);
-    const pSrc = o => okQ(o) ? 'mid' : (o && o.settle > 0) ? 'settle' : 'model';
-    const sellPx = (o, ref) => okQ(o) ? o.bid : (o && o.bid > 0 && o.bid < ref && o.bid >= 0.6 * ref) ? o.bid : ref;
-    const buyPx = (o, ref) => okQ(o) ? o.ask : (o && o.ask > ref && o.ask <= 1.6 * ref) ? o.ask : ref;
+    // 自己的報價缺邊或過寬時，先用買賣權平價（同履約價另一邊的報價）校正出合理委買／委賣（M.fairQuotes）
+    const okE = o => o && o.eb >= 0 && o.ea > 0 && isFinite(o.ea);
+    const prem = (o, k, isCall) => o && o.fair > 0 ? o.fair : (o && o.settle > 0) ? o.settle : M.black(F, k, T, sigK(k), isCall);
+    const pSrc = o => o && o.fair > 0 ? o.fsrc : (o && o.settle > 0) ? 'settle' : 'model';
+    const sellPx = (o, ref) => okE(o) ? o.eb : night ? ref : (o && o.bid > 0 && o.bid < ref && o.bid >= 0.6 * ref) ? o.bid : ref;
+    const buyPx = (o, ref) => okE(o) ? o.ea : night ? ref : (o && o.ask > ref && o.ask <= 1.6 * ref) ? o.ask : ref;
     const bDelta = (k, isCall) => { const v = sigK(k) * Math.sqrt(T); const d1 = (Math.log(F / k) + v * v / 2) / v; return isCall ? M.N(d1) : M.N(d1) - 1; };
     for (const s of strikes) {
       if (s.C) { s.C.mDelta = bDelta(s.k, true); if (!isFinite(s.C.delta)) { s.C.delta = s.C.mDelta; s.C.dEst = true; } }
@@ -206,10 +225,10 @@
     const last = bars[L].c;
     const res = S.sw.hi.filter(x => x.p > last).sort((a, b) => a.p - b.p).slice(0, 2);
     const sup = S.sw.lo.filter(x => x.p < last).sort((a, b) => b.p - a.p).slice(0, 2);
-    const basisAdj = F - bars[L].c;   // 選定契約遠期價 − 近月期貨價
+    const basisAdj = (night ? F - night.dF : F) - bars[L].c;   // 選定契約遠期價 − 近月期貨價（夜盤調整前，兩者同為日盤收盤）
     // 保證金價外值用的標的指數價格：本機即時模式用盤中加權指數，否則用最新收盤
     const idxPx = (live && S.live && S.live.spot) ? S.live.spot.c : (S.ch.taiex && S.ch.taiex.c) || F;
-    return { c, n, T, F, live, strikes, sigK, idxPx, sm, hvA, hv60A, pkA, sigA, cal, hvUse, hvCal, dist, rows, callWall, putWall, maxPain, def, target, spC, scC, spEVok: spP.evOk, scEVok: scP.evOk, ic, res, sup, basisAdj, dataDate, mkt };
+    return { c, n, T, F, night, live, strikes, sigK, idxPx, sm, hvA, hv60A, pkA, sigA, cal, hvUse, hvCal, dist, rows, callWall, putWall, maxPain, def, target, spC, scC, spEVok: spP.evOk, scEVok: scP.evOk, ic, res, sup, basisAdj, dataDate, mkt };
   }
 
   function render() {
@@ -400,7 +419,10 @@
     else if (S.source === '即時' && S.liveMode && S.liveStr && !S.liveStr.ok) el.innerHTML = '此契約目前即時報價不足，暫以收盤資料計算';
     else if (S.source === '即時' && S.liveMode && S.liveErr) el.innerHTML = `⚠ 即時報價無法使用（${S.liveErr}），改用收盤資料。${R ? remTxt(R) : ''}`;
     else el.innerHTML = R ? `勝率${remTxt(R)}` : '';
+    if (R && !R.live && R.night) el.innerHTML = `<div class="nightadj">🌙 <b>已依夜盤調整</b>：${R.night.date.slice(5).replace('-', '/')} 05:00 台指期 ${f0(R.night.c)}，比日盤收盤${R.night.dF >= 0 ? '漲' : '跌'} <b class="${cls(R.night.dF)}">${f0(Math.abs(R.night.dF))} 點</b>。權利金、勝率已用各履約價收盤隱含波動率重新估價到夜盤價位（開盤實際報價仍可能不同，波動率也可能變）。<button class="link" id="nightOff">改看收盤原價</button></div><div>` + el.innerHTML + '</div>';
+    else if (R && !R.live && S.nightOff && nightSession()) el.innerHTML = `<div>顯示日盤收盤原價（未依夜盤調整）。<button class="link" id="nightOn">依夜盤調整</button></div><div>` + el.innerHTML + '</div>';
   }
+  document.addEventListener('click', e => { const t = e.target.closest && e.target.closest('#nightOff, #nightOn'); if (!t) return; S.nightOff = t.id === 'nightOff'; S.R = null; render(); });
   // 期交所公布的最新「盤後（夜盤）」結果：晚於最近一般時段的近月台指期
   function nightSession() {
     const b = S.bars, q = b[b.length - 1];
@@ -788,14 +810,14 @@
       if (R.putWall && r.k === R.putWall.k) marks.push('<span class="mk pw">P牆</span>');
       if (r.k === R.maxPain) marks.push('<span class="mk mp">痛點</span>');
       if (srK.some(p => Math.abs(p - r.k) < step / 2)) marks.push('<span class="mk sr">關鍵</span>');
-      const srcTxt = (src, o) => src === 'mid' ? `（委買 ${f0(o.bid, 1)}／委賣 ${f0(o.ask, 1)} 的中價）` : src === 'settle' ? '（結算價：收盤時委買委賣價差過大或缺報價）' : '（模型估價：沒有市場報價）';
+      const srcTxt = (src, o) => src === 'mid' ? `（委買 ${f0(o.bid, 1)}／委賣 ${f0(o.ask, 1)} 的中價）` : src === 'parity' ? `（收盤報價${o.bid > 0 && o.ask > 0 ? ` ${f0(o.bid, 1)}／${f0(o.ask, 1)} 過寬` : '缺邊'}，依買賣權平價校正為 ${f0(o.eb, 1)}／${f0(o.ea, 1)} 的中價）` : src === 'settle' ? '（結算價：收盤時委買委賣價差過大或缺報價）' : '（模型估價：沒有市場報價）';
       // 賣出一口所需原始保證金、權利金報酬率與 Greeks（Theta＝每交易日時間價值）
       const mC = S.margin ? M.shortMargin('C', r.k, r.cs, R.idxPx, S.margin) : NaN, mP = S.margin ? M.shortMargin('P', r.k, r.ps, R.idxPx, S.margin) : NaN;
       const gC = M.greeks(R.F, r.k, R.T, R.sigK(r.k), true), gP = M.greeks(R.F, r.k, R.T, R.sigK(r.k), false);
       const xC = S.margin ? `<br>賣出保證金 ${f0(mC)} 元（報酬率 ${pct(r.cs * M.MULT / mC, 1)}）<br>Theta ${f0(gC.theta, 1)} 點/日・Vega ${f0(gC.vega, 1)} 點/1%IV` : '';
       const xP = S.margin ? `<br>賣出保證金 ${f0(mP)} 元（報酬率 ${pct(r.ps * M.MULT / mP, 1)}）<br>Theta ${f0(gP.theta, 1)} 點/日・Vega ${f0(gP.vega, 1)} 點/1%IV` : '';
-      const tC = `<b>${f0(r.k)} Call</b><br>權利金 ${f0(r.cp, 1)}${srcTxt(r.cSrc, C)}<br>賣出（委買）${f0(r.cs, 1)}・買進（委賣）${f0(r.cb, 1)}<br>賣方損益兩平 ${f0(r.k + r.cs)}<br>到期價外機率 ${pct(r.otmC)}<br>賣方勝率 模型 ${pct(r.scW)} / 市場 ${pct(r.scM)}<br>買方勝率 模型 ${pct(r.bcW)} / 市場 ${pct(r.bcM)}<br>賣方期望值 ${sgnTxt(r.scEV, 1)} 點（${sgnTxt(r.scEV * 50)} 元）<br>未平倉 ${f0(C.oi || 0)}・成交 ${f0(C.vol || 0)}${xC}${slipTxt(C) ? '<br><span class=down>⚠ ' + slipTxt(C) + '</span>' : ''}`;
-      const tP = `<b>${f0(r.k)} Put</b><br>權利金 ${f0(r.pp, 1)}${srcTxt(r.pSrc, P)}<br>賣出（委買）${f0(r.ps, 1)}・買進（委賣）${f0(r.pb, 1)}<br>賣方損益兩平 ${f0(r.k - r.ps)}<br>到期價外機率 ${pct(r.otmP)}<br>賣方勝率 模型 ${pct(r.spW)} / 市場 ${pct(r.spM)}<br>買方勝率 模型 ${pct(r.bpW)} / 市場 ${pct(r.bpM)}<br>賣方期望值 ${sgnTxt(r.spEV, 1)} 點（${sgnTxt(r.spEV * 50)} 元）<br>未平倉 ${f0(P.oi || 0)}・成交 ${f0(P.vol || 0)}${xP}${slipTxt(P) ? '<br><span class=down>⚠ ' + slipTxt(P) + '</span>' : ''}`;
+      const tC = `<b>${f0(r.k)} Call</b><br>權利金 ${f0(r.cp, 1)}${srcTxt(r.cSrc, C)}<br>賣出${r.cSrc === 'parity' ? '（校正委買）' : '（委買）'}${f0(r.cs, 1)}・買進${r.cSrc === 'parity' ? '（校正委賣）' : '（委賣）'}${f0(r.cb, 1)}<br>賣方損益兩平 ${f0(r.k + r.cs)}<br>到期價外機率 ${pct(r.otmC)}<br>賣方勝率 模型 ${pct(r.scW)} / 市場 ${pct(r.scM)}<br>買方勝率 模型 ${pct(r.bcW)} / 市場 ${pct(r.bcM)}<br>賣方期望值 ${sgnTxt(r.scEV, 1)} 點（${sgnTxt(r.scEV * 50)} 元）<br>未平倉 ${f0(C.oi || 0)}・成交 ${f0(C.vol || 0)}${xC}${slipTxt(C) ? '<br><span class=down>⚠ ' + slipTxt(C) + '</span>' : ''}`;
+      const tP = `<b>${f0(r.k)} Put</b><br>權利金 ${f0(r.pp, 1)}${srcTxt(r.pSrc, P)}<br>賣出${r.pSrc === 'parity' ? '（校正委買）' : '（委買）'}${f0(r.ps, 1)}・買進${r.pSrc === 'parity' ? '（校正委賣）' : '（委賣）'}${f0(r.pb, 1)}<br>賣方損益兩平 ${f0(r.k - r.ps)}<br>到期價外機率 ${pct(r.otmP)}<br>賣方勝率 模型 ${pct(r.spW)} / 市場 ${pct(r.spM)}<br>買方勝率 模型 ${pct(r.bpW)} / 市場 ${pct(r.bpM)}<br>賣方期望值 ${sgnTxt(r.spEV, 1)} 點（${sgnTxt(r.spEV * 50)} 元）<br>未平倉 ${f0(P.oi || 0)}・成交 ${f0(P.vol || 0)}${xP}${slipTxt(P) ? '<br><span class=down>⚠ ' + slipTxt(P) + '</span>' : ''}`;
       const itmC = r.k < R.F ? 'itm' : '', itmP = r.k > R.F ? 'itm' : '';
       const dTxt = (o) => isFinite(o.delta) ? o.delta.toFixed(3) + (o.dEst ? '*' : '') : '-';
       return `<tr class="${r === atmK ? 'atm' : ''}">
@@ -840,7 +862,7 @@
       if (!(q.bid >= 1 && q.ask >= q.bid && q.ask - q.bid <= Math.max(5, 0.3 * (q.bid + q.ask) / 2))) continue;
       if (!(q.vol > 0)) continue;   // 當日沒有成交的履約價不列入（掛單可能等不到成交）
       const v = new Float64Array(G); for (let j = 0; j < G; j++) v[j] = t === 'C' ? Math.max(X[j] - r.k, 0) : Math.max(r.k - X[j], 0);
-      legs.push({ t, k: r.k, bid: q.bid, ask: q.ask, vol: q.vol, v });
+      legs.push({ t, k: r.k, bid: q.eb, ask: q.ea, vol: q.vol, v });   // eb/ea＝收盤委買委賣（夜盤時已調整到夜盤價位）
     }
     const px = (l, q) => q < 0 ? l.bid : l.ask;
     const at = (t, k) => legs.find(l => l.t === t && l.k === k);
@@ -1357,7 +1379,7 @@
       <h4>結算基準</h4><p>依期交所臺指選擇權契約規格：交易標的為臺灣證券交易所發行量加權股價指數，歐式、每點 50 元、現金結算；最後結算價＝到期日證交所收盤前 30 分鐘（13:00～13:30）指數之簡單算術平均。到期契約最後交易日交易至 13:30；到期日遇休市順延至次一營業日。剩餘交易日依證交所官方休市表計算。</p>
       <h4>保證金</h4><p>依期交所「指數選擇權保證金計收方式」與每日公告之 A／B／C 值：賣出單一部位＝權利金市值＋MAX(A值−價外值, B值)，價外值以加權指數計算；Call 空頭價差／Put 多頭價差（貸方價差）＝履約價差×50；Call 多頭價差／Put 空頭價差（借方價差）免保證金；賣出勒式／跨式＝MAX(Call 保證金, Put 保證金)＋保證金較低方之權利金市值＋C值（適用自然人等身分）；買進部位免保證金。自訂策略會自動配對成最省保證金的合法組合；鐵兀鷹視為兩組貸方價差。報酬率＝淨收權利金÷原始保證金。實際金額以期貨商計收為準。</p>
       <h4>Greeks</h4><p>以 Black-76 模型、各履約價隱含波動率、選定契約遠期價與剩餘交易日計算：Delta＝指數每漲 1 點的權利金變化；Theta＝每過一個交易日的時間價值變化（賣方為正收入）；Gamma＝指數每漲 100 點 Delta 的變化；Vega＝隱含波動率每上升 1% 的權利金變化。部位數值已乘上口數與買賣方向。</p>
-      <h4>勝率</h4><p>勝率皆以「到期結算的加權指數」計算。賣方「含權利金」勝率＝到期未越過損益兩平點的機率；「到期價外」＝不被履約機率；買方勝率＝越過損益兩平點的機率。市場隱含勝率以各履約價隱含波動率（波動率微笑）用 Black-76 反推。權利金貼近市場成交價：收盤委買、委賣都有且價差合理時用中價（T 字報價顯示的價格）；賣方勝率與期望值以委買價（實際賣得到的價格）、買方以委賣價計算；價差過大或缺報價時改用期交所結算價，再沒有才用模型估價（T 字中以灰色／斜體標示）。</p>
+      <h4>勝率</h4><p>勝率皆以「到期結算的加權指數」計算。賣方「含權利金」勝率＝到期未越過損益兩平點的機率；「到期價外」＝不被履約機率；買方勝率＝越過損益兩平點的機率。市場隱含勝率以各履約價隱含波動率（波動率微笑）用 Black-76 反推。權利金貼近市場成交價：收盤委買、委賣都有且價差合理時用中價（T 字報價顯示的價格）；賣方勝率與期望值以委買價（實際賣得到的價格）、買方以委賣價計算；價差過大或缺報價時，先用「買賣權平價」（Call − Put ＝ 遠期價 − 履約價）從同履約價另一邊的委買委賣推出合理範圍（T 字中以虛線底標示）；仍不行才用期交所結算價，再沒有才用模型估價（T 字中以灰色／斜體標示）。遠期價也改用報價合理的履約價中價反推（取中位數），比只用結算價更貼近盤面。</p>
       <h4>名詞解釋</h4><ul>
         <li><b>勝率（含權利金）</b>：到期結算時，這筆交易不賠錢的機率。賣方以「結算價沒越過損益兩平點」為勝。</li>
         <li><b>勝率（到期價外）</b>：到期時不被履約的機率，沒有把收到的權利金算進去，數字會比含權利金略低。</li>

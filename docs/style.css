@@ -391,3 +391,5 @@ table.btstop td,table.btstop th{padding:6px 3px}
 .echip{position:relative}.lq3{position:absolute;top:5px;right:6px;display:flex;gap:1.5px;align-items:flex-end;height:9px}.lq3 i{width:2.5px;border-radius:1px;background:var(--line2)}.lq3 i:nth-child(1){height:4px}.lq3 i:nth-child(2){height:6.5px}.lq3 i:nth-child(3){height:9px}
 .lq3.l3 i{background:var(--accent2)}.lq3.l2 i:nth-child(-n+2){background:var(--accent2)}.lq3.l1 i:nth-child(1){background:var(--gold)}.echip .d{padding-right:12px}
 .liqnote:empty{display:none}
+td.q-parity,span.q-parity{text-decoration:underline dotted var(--muted);text-underline-offset:3px}
+.nightadj{flex:1 1 100%;line-height:1.55;padding:6px 10px;border-radius:8px;background:rgba(255,183,43,.1);color:var(--text)}.nightadj .link{margin-left:4px}
