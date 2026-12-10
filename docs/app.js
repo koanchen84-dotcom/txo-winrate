@@ -88,15 +88,30 @@
   const setNote = (t, warn) => { $('expiryNote').innerHTML = t || ''; $('expiryNote').className = 'note' + (warn ? ' warn' : ''); };
 
   // ---------- 到期日籤 ----------
+  // 流動性：各契約當日成交量（全部履約價、買賣權合計）佔尚未到期契約總量的比例
+  function liqOf(c) {
+    if (!S.liq) { const m = new Map(); let tot = 0; for (const x of S.opts.list) { const v = x.strikes.reduce((a, s) => a + (s.C ? s.C.vol : 0) + (s.P ? s.P.vol : 0), 0), oi = x.strikes.reduce((a, s) => a + (s.C ? s.C.oi : 0) + (s.P ? s.P.oi : 0), 0); m.set(x.code, { v, oi }); tot += v; } S.liq = { m, tot, list: S.opts.list }; }
+    const x = S.liq.m.get(c.code) || { v: 0, oi: 0 }, sh = S.liq.tot > 0 ? x.v / S.liq.tot : 0;
+    return { ...x, sh, lv: x.v >= 10000 || sh >= 0.15 ? 3 : x.v >= 1000 || sh >= 0.02 ? 2 : 1 };
+  }
+  const LIQ_TXT = { 3: '量大', 2: '量普通', 1: '量很少' };
+  function renderLiqNote() {
+    const el = $('liqNote'); if (!el || !S.opts) return; const c = S.opts.list.find(x => x.code === S.code); if (!c) { el.innerHTML = ''; return; }
+    const q = liqOf(c);
+    el.className = 'note liqnote' + (q.lv === 1 ? ' warn' : '');
+    el.innerHTML = q.lv === 3 ? '' : q.lv === 2 ? `這個到期日成交量普通（${f0(q.v)} 口，佔 ${pct(q.sh, 0)}），價外較遠的履約價買賣價差可能偏大，建議用限價單。` : `⚠ 這個到期日<b>成交量很少</b>（${f0(q.v)} 口，佔 ${pct(q.sh, 1)}），多半只有造市商掛單：權利金和勝率只能當參考，實際下單很可能成交不到或要讓很多價。量最大的是最近到期的 1～2 個。`;
+  }
   function renderChips() {
+    if (S.liq && S.liq.list !== S.opts.list) S.liq = null;
     $('expChips').innerHTML = S.opts.list.map(c => {
-      const n = daysLeft(c.expiry), k = c.kind === '月選' ? ['m', '月'] : c.kind === '週三週選' ? ['w', '週三'] : ['f', '週五'];
-      return `<button class="echip ${c.code === S.code ? 'on' : ''}" data-code="${c.code}"><div class="d">${c.expiry.slice(5).replace('-', '/')}</div><div class="t"><i class="${k[0]}">${k[1]}</i>${n === 0 ? '今天' : n + ' 天'}</div></button>`;
+      const n = daysLeft(c.expiry), k = c.kind === '月選' ? ['m', '月'] : c.kind === '週三週選' ? ['w', '週三'] : ['f', '週五'], q = liqOf(c);
+      return `<button class="echip ${c.code === S.code ? 'on' : ''}" data-code="${c.code}" title="${LIQ_TXT[q.lv]}：成交 ${f0(q.v)} 口（${pct(q.sh, 1)}）、未平倉 ${f0(q.oi)} 口"><span class="lq3 l${q.lv}" aria-label="${LIQ_TXT[q.lv]}"><i></i><i></i><i></i></span><div class="d">${c.expiry.slice(5).replace('-', '/')}</div><div class="t"><i class="${k[0]}">${k[1]}</i>${n === 0 ? '今天' : n + ' 天'}</div></button>`;
     }).join('');
     const inp = $('expiryInput'), list = S.opts.list;
     inp.min = list[0].expiry; inp.max = list[list.length - 1].expiry;
     inp.value = list.find(c => c.code === S.code).expiry;
     const on = $('expChips').querySelector('.on'); if (on) on.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+    renderLiqNote();
   }
   $('expChips').addEventListener('click', e => {
     const b = e.target.closest('.echip'); if (!b) return;
@@ -530,7 +545,7 @@
     const plain = r.total >= 0 ? `過去一年照這個規則做 ${r.n} 次，賺 ${r.trades.filter(t => t.pnl > 0).length} 次，<b class="up">累計賺 ${f0(r.total * Hist.MULT)} 元</b>（每次 1 組）。最慘一次賠 ${f0(-r.worst * Hist.MULT)} 元，要確定自己扛得住。` : `過去一年照這個規則做 ${r.n} 次，賺 ${r.trades.filter(t => t.pnl > 0).length} 次，但<b class="down">累計賠 ${f0(-r.total * Hist.MULT)} 元</b>${k > 0 && k <= 5 ? `——光是最慘的 ${k} 次就把所有獲利吐光` : ''}。`;
     const cmp = Object.keys(Hist.STOPS).map(s => { const x = s === p.stop ? r : Hist.backtest({ ...p, stop: s }); return x && x.n ? `<tr class="${s === p.stop ? 'sel' : ''}" data-stop="${s}"><td>${STOP_SHORT[s]}</td><td>${pct(x.win, 0)}</td><td class="${cls(x.mean)}">${sgnTxt(x.mean * Hist.MULT)}</td><td class="down">${wan(x.worst * Hist.MULT)}</td><td class="${cls(x.total)}">${wan(x.total * Hist.MULT, 1)}</td></tr>` : ''; }).join('');
     el.innerHTML = hm + `<h4 class="subh">選定：進場前 ${p.dte} 天・Delta ${p.delta.toFixed(2)}・${Hist.STOPS[p.stop]}</h4>
-      <p class="btplain">${plain}</p><div class="bstats">
+      <p class="btplain">${plain}${p.dte >= 7 ? `<br><span class="muted">⚠ 到期前 ${p.dte} 天時這個契約通常還不是主力、成交量很少，回測用的收盤委買委賣價不一定真的成交得到；到期前 1～5 天的結果比較可信。</span>` : ''}</p><div class="bstats">
         ${st('勝率', pct(r.win, 0), `${r.n} 筆中賺錢的比例`, r.win >= 0.5 ? 'up' : 'down')}
         ${st('平均每筆', `${sgnTxt(r.mean, 1)} 點`, `≈ ${sgnTxt(r.mean * Hist.MULT)} 元／組`, cls(r.mean))}
         ${st('累計損益', `${sgnTxt(r.total * Hist.MULT)} 元`, `每次 1 組，共 ${r.n} 次`, cls(r.total))}
