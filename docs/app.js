@@ -594,6 +594,7 @@
     const ivs = ivStatsNow(R), ivHi = ivs && ivs.pctile >= 0.7, short = R.n < 4;
     const rec = overO && nU >= 1 ? 'fut' : ivHi ? 'spr' : 'put';
     const exp = R.c.expiry.slice(5).replace('-', '/'), days = R.n;
+    hdgCtx = { F, Ff, V, etfPL, pay, p1, p2, cc, N, fUnits, fMg, fMt, cost: { put: cPut, spr: cSpr, col: cCol, fut: 0 }, exp };
     const card = (key, title, tag, body) => `<div class="hdgm ${rec === key ? 'fav' : ''}"><div class="hdgt"><h3>${title}</h3>${rec === key ? '<span class="badge up">推薦</span>' : `<span class="muted">${tag}</span>`}</div>${body}</div>`;
     const rowsKV = arr => `<div class="rows">${arr.map(([a, v]) => `<span>${a}</span><span>${v}</span>`).join('')}</div>`;
     const m10 = -0.1;
@@ -624,10 +625,48 @@
         <p class="btplain">${why}${short ? `<br>⚠ 這個到期日只剩 ${nTxt(days)} 個交易日，保護很快就到期；長期持股建議在上方改選<b>月選</b>（量較大），每月滾動。` : ''}</p>
         ${days >= 15 ? `<p class="note" style="padding:0">📌 卡片裡的賺賠都是<b>放到 ${exp} 到期</b>的結果。還剩 ${nTxt(days)} 個交易日：如果很快就大跌，Put 還有時間價值，提早賣掉通常比放到到期好；如果一直沒跌，保險費會一天天流失。<button class="link" id="hdgLearn2">為什麼避險後有時反而賠更多？</button></p>` : ''}<div class="hdgms">${cards}</div>
       </div>
+      <div class="card" id="hdgSimCard"><div class="card-h"><h2>🎯 自己設定：到期時台指在幾點？</h2><span class="muted">${exp} 結算・用今天的真實報價</span></div>
+        <p class="btplain" style="margin-top:0">拖拉或直接輸入你預期的結算點位，看每種保護<b>到時候賺賠多少、為什麼</b>。避險後比不避險賠更多，通常是「跌得不夠深，保險沒理賠，只付了保險費」。</p>
+        <div class="hdgsimctl"><input type="range" id="hdgT" min="-30" max="20" step="0.5"><label>台指 <input type="number" id="hdgTpt" step="100" inputmode="numeric"> 點 <b id="hdgTpct"></b></label></div>
+        <div id="hdgSimChart"></div><div id="hdgSimOut"></div></div>
       <div class="card"><div class="card-h"><h2>到期時各種情境</h2><span class="muted">部位總損益（元），以今天市值為基準</span></div>${tbl}
         <p class="note" style="padding:0;margin-top:6px">假設 ETF 漲跌＝台指漲跌 × β（${b.beta.toFixed(2)}），持有到 ${exp} 結算；${R.night ? `選擇權價格是把 ${S.opts.dataDate.slice(5).replace('-', '/')} 收盤報價依${R.night.idx ? '今天加權指數收盤' : '夜盤台指期'}<b>模型估算</b>的，不是實際報價（大漲大跌時隱含波動率常會跟著變，實際可能差很多），` : `選擇權用 ${S.opts.dataDate.slice(5).replace('-', '/')} 收盤委買／委賣價（賣出用委買、買進用委賣），`}每口每腳扣 1 點成本。未計期貨轉倉成本、正逆價差、ETF 配息與追蹤誤差。${HDG.sym === '00631L' ? '正2 多日下來的實際漲跌會因每日再平衡而偏離 2 倍（大跌時通常跌更多）。' : ''}本頁只是試算工具，不構成投資建議。<button class="link" id="hdgLearn">怎麼選？看對沖原理與 SOP ›</button></p>
       </div>`;
+    renderHdgSim();
   }
+  var hdgCtx;   // renderHedge 算好的報價與損益函式，給點位模擬用
+  function renderHdgSim(fromPts) {
+    const c = hdgCtx; if (!c || !$('hdgT')) return;
+    if (!isFinite(+HDG.tgt)) HDG.tgt = -10;
+    const m = HDG.tgt / 100, St = c.F * (1 + m), base = c.etfPL(m), pts = v => f0(Math.round(v));
+    $('hdgT').value = Math.round(HDG.tgt * 2) / 2; if (!fromPts) $('hdgTpt').value = Math.round(St); $('hdgTpct').textContent = `（${m > 0 ? '+' : ''}${(m * 100).toFixed(1)}%）`; $('hdgTpct').className = cls(m);
+    const W = 480, H = 250, X0 = 20, X1 = 466, lo = -0.3, hi = 0.2, X = x => X0 + (x - lo) / (hi - lo) * (X1 - X0), ms = Array.from({ length: 101 }, (_, i) => lo + (hi - lo) * i / 100);
+    const lines = [['不避險', '#8b93a3', x => c.etfPL(x)], ['買 Put', '#f6465d', x => c.etfPL(x) + c.pay.put(x)], ['Put 價差', '#ffb72b', x => c.etfPL(x) + c.pay.spr(x)], ['領口', '#3d8bfd', x => c.etfPL(x) + c.pay.col(x)], ['期貨', '#a78bfa', x => c.etfPL(x) + c.pay.fut(x)]].filter(l => isFinite(l[2](0)));
+    const all = lines.flatMap(l => ms.map(l[2])), mx = Math.max(...all.map(Math.abs)) * 1.08, Y = v => 115 - v / mx * 95;
+    let g = `<line x1="${X0}" y1="${Y(0)}" x2="${X1}" y2="${Y(0)}" stroke="#8b93a3" stroke-width="1"/>`;
+    [-0.3, -0.2, -0.1, 0, 0.1, 0.2].forEach(x => { g += `<text x="${Math.min(452, Math.max(30, X(x)))}" y="232" fill="#8b93a3" font-size="14" text-anchor="middle">${x > 0 ? '+' : ''}${Math.round(x * 100)}%</text>`; });
+    lines.forEach((l, i) => { g += `<path d="${ms.map((x, j) => (j ? 'L' : 'M') + X(x).toFixed(1) + ' ' + Y(l[2](x)).toFixed(1)).join('')}" fill="none" stroke="${l[1]}" stroke-width="${i ? 2.4 : 2}" ${i ? '' : 'stroke-dasharray="6 4"'}/>`; g += `<rect x="${X0 + i * 92}" y="242" width="12" height="4" fill="${l[1]}"/><text x="${X0 + 16 + i * 92}" y="248" fill="${l[1]}" font-size="13" font-weight="700">${l[0]}</text>`; });
+    if (c.p1) g += `<line x1="${X(c.p1.k / c.F - 1)}" y1="18" x2="${X(c.p1.k / c.F - 1)}" y2="215" stroke="#3a4150" stroke-dasharray="3 3"/><text x="${X(c.p1.k / c.F - 1) + 3}" y="212" fill="#8b93a3" font-size="12">Put ${f0(c.p1.k)}</text>`;
+    g += `<line x1="${X(m)}" y1="10" x2="${X(m)}" y2="215" stroke="#e9ecf1" stroke-width="1.4"/>` + lines.map(l => `<circle cx="${X(m)}" cy="${Y(l[2](m))}" r="4.5" fill="${l[1]}"/>`).join('');
+    $('hdgSimChart').innerHTML = `<svg viewBox="0 0 ${W} ${H}" class="lsvg" role="img" aria-label="各種保護方式在不同結算點位的損益">${g}</svg>`;
+    // 每種方式的結果與原因
+    const res = [], k1 = c.p1 && c.p1.k, k2 = c.p2 && c.p2.k, kc = c.cc && c.cc.k;
+    const why = {
+      put: () => St >= k1 ? `台指 ${pts(St)} <b>沒跌破履約價 ${f0(k1)}</b>，Put 到期<b>理賠 0</b>，只付了保險費 ${wan(c.cost.put)} 元。` : `跌破 ${f0(k1)} 共 ${pts(k1 - St)} 點，Put 理賠 ${wan(c.pay.put(m) + c.cost.put)} 元，扣掉保險費 ${wan(c.cost.put)} 元。${c.pay.put(m) < 0 ? '跌得還不夠深，理賠<b>還沒賺回保險費</b>。' : ''}`,
+      spr: () => St >= k1 ? `沒跌破 ${f0(k1)}，價差<b>理賠 0</b>，只付了保險費 ${wan(c.cost.spr)} 元。` : St > k2 ? `在 ${f0(k1)}～${f0(k2)} 保護區內，理賠 ${wan(c.pay.spr(m) + c.cost.spr)} 元，扣保險費 ${wan(c.cost.spr)} 元。` : `跌破 ${f0(k2)}，<b>理賠已到上限</b> ${wan(c.pay.spr(m) + c.cost.spr)} 元；再跌的部分沒有保護。`,
+      col: () => St > kc ? `漲過賣出的 Call ${f0(kc)}，以上的漲幅被 Call 吃掉 ${wan(c.N * 50 * (St - kc))} 元（<b>少賺</b>）。` : St < k1 ? `跌破 ${f0(k1)}，Put 理賠 ${wan(c.N * 50 * (k1 - St))} 元${c.cost.col < 0 ? '，另外倒收權利金' : ''}。` : `台指在 ${f0(k1)}～${f0(kc)} 之間，Put 和 Call 都不動，只差淨成本${c.cost.col >= 0 ? ' ' + wan(c.cost.col) + ' 元' : '（倒收 ' + wan(-c.cost.col) + ' 元）'}。`,
+      fut: () => `空單${m < 0 ? '賺' : '賠'} ${wan(Math.abs(c.pay.fut(m)))} 元，抵掉股票的${m < 0 ? '虧損' : '獲利'}。${m > 0 && isFinite(c.fMt) ? `期貨戶要撐得住 ${wan(c.pay.fut(m) * -1)} 元虧損，存款需約 ${wan(c.fMt - c.pay.fut(m))} 元以上才不會被追繳。` : ''}`
+    };
+    const nm = { put: '買 Put', spr: 'Put 價差', col: '領口', fut: '放空期貨' };
+    for (const key of ['put', 'spr', 'col', 'fut']) { if (key !== 'fut' && !(key === 'put' ? c.p1 : key === 'spr' ? c.p1 && c.p2 : c.p1 && c.cc)) continue; const tot = base + c.pay[key](m); res.push({ key, tot, d: tot - base, txt: why[key]() }); }
+    const best = res.reduce((a, b) => b.tot > a.tot ? b : a, { tot: base, key: 'none' });
+    const dTxt = (d, mm) => Math.abs(d) < 1 ? '和不避險差不多' : d > 0 ? `比不避險<b class="up">${mm < 0 ? '少賠' : '多賺'} ${wan(d)}</b>` : `比不避險<b class="down">${mm < 0 ? '多賠' : '少賺'} ${wan(-d)}</b>`;
+    $('hdgSimOut').innerHTML = `<div class="hdgsimhead">不避險：股票${base < 0 ? '賠' : '賺'} <b class="${cls(base)}">${wan(Math.abs(base))} 元</b>${best.key === 'none' ? '　<span class="muted">（這個點位不避險反而最好：沒有發生需要保險的大跌）</span>' : ''}</div><div class="hdgms">` + res.map(r => `<div class="hdgm ${r.key === best.key ? 'fav' : ''}"><div class="hdgt"><h3>${nm[r.key]}</h3>${r.key === best.key ? '<span class="badge up">這個點位最好</span>' : ''}</div><div class="hdgsimv"><b class="${cls(r.tot)}">${wan(r.tot, 1)} 元</b>　${dTxt(r.d, m)}</div><p class="note" style="padding:0;margin:4px 0 0">${r.txt}</p></div>`).join('') + '</div>';
+  }
+  $('hdgOut').addEventListener('input', e => {
+    if (e.target.id === 'hdgT') { HDG.tgt = +e.target.value; hdgSave(); renderHdgSim(); }
+    else if (e.target.id === 'hdgTpt' && hdgCtx) { const v = +e.target.value; if (v > hdgCtx.F * 0.5 && v < hdgCtx.F * 1.5) { HDG.tgt = (v / hdgCtx.F - 1) * 100; hdgSave(); renderHdgSim(true); } }
+  });
   $('hdgOut').addEventListener('click', e => { if (e.target.id !== 'hdgLearn' && e.target.id !== 'hdgLearn2') return; setTab('learn'); const x = document.getElementById(e.target.id === 'hdgLearn2' ? 'hsimBox' : 'Lt'); if (x) x.scrollIntoView({ block: 'start', behavior: 'instant' }); });
   $('hdgSym').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; HDG.sym = b.dataset.s; hdgSave(); renderHedge(); });
   $('hdgRatio').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; HDG.ratio = +b.dataset.r; hdgSave(); renderHedge(); });
