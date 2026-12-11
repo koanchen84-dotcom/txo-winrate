@@ -136,12 +136,49 @@
       <li><b>賺到 5～7 成就先落袋</b>：最後幾天剩下的權利金很少，但 Gamma 風險最大，不值得為最後一點點冒大險。</li>
       <li><b>事件與連假前減碼</b>：美國 CPI、FOMC、台股長假前後最容易跳空，夜盤也可能直接打穿停損。</li></ul>
     <p>網站「策略」頁的<b>風控計算機</b>會依你輸入的資金，算出每個組合建議最多做幾組、停損停利的權利金價位與指數價位；總覽頁的<b>風控提醒</b>會提示到期天數、波動率與連假等風險。</p>`;
+  // 正股對沖：持股＋各種保護的損益比較（範例：0050 市值 200 萬、β=1、指數 37,000、1 口小台＝50 元/點）
+  function hedgeChart() {
+    const W = 600, H = 300, X0 = 52, X1 = 560, Y0 = 24, Y1 = 250, lo = -0.2, hi = 0.2, F = 37000, V = 2e6, put = 0.025, spr = 0.017, cK = 0.035;
+    const X = m => X0 + (m - lo) / (hi - lo) * (X1 - X0), mx = 420000, Y = v => (Y0 + Y1) / 2 - v / mx * (Y1 - Y0) / 2;
+    const ms = Array.from({ length: 81 }, (_, i) => lo + (hi - lo) * i / 80);
+    const lines = [
+      ['不避險', C.tx, m => V * m, '6 4'],
+      ['買 Put', C.up, m => V * m + V * Math.max(-0.05 - m, 0) - V * put],
+      ['Put 價差', C.go, m => V * m + V * (Math.max(-0.05 - m, 0) - Math.max(-0.11 - m, 0)) - V * spr],
+      ['領口', C.bl, m => V * m + V * Math.max(-0.05 - m, 0) - V * Math.max(m - cK, 0)],
+      ['放空期貨', C.pu, m => 0]];
+    let s = L(X0, Y(0), X1, Y(0), C.tx) + L(X(0), Y0, X(0), Y1, C.ln, 1, '3 3');
+    [-0.2, -0.1, 0, 0.1, 0.2].forEach(m => { s += T(X(m), Y1 + 18, (m > 0 ? '+' : '') + Math.round(m * 100) + '%', C.tx, 'middle', 13); });
+    [-400000, -200000, 200000, 400000].forEach(v => { s += T(X0 - 6, Y(v) + 4, (v > 0 ? '+' : '') + v / 1e4 + '萬', C.tx, 'end', 10) + L(X0, Y(v), X1, Y(v), C.ln, 0.5, '2 4'); });
+    lines.forEach(([n, c, f, d], i) => { s += `<path d="${ms.map((m, j) => (j ? 'L' : 'M') + X(m).toFixed(1) + ' ' + Y(f(m)).toFixed(1)).join('')}" fill="none" stroke="${c}" stroke-width="${d ? 1.8 : 2.6}" ${d ? `stroke-dasharray="${d}"` : ''}/>`; s += `<rect x="${X0 + 6 + i * 100}" y="6" width="14" height="4" fill="${c}"/>` + T(X0 + 24 + i * 100, 13, n, c, 'start', 13, 700); });
+    s += T((X0 + X1) / 2, H - 4, '到期時台指漲跌（持股市值 200 萬、範例數字）', C.tx, 'middle', 13);
+    return svg(W, H, s, '正股對沖四種方式損益比較');
+  }
+  const hedgeLesson = hedgeChart() + `<p class="muted">灰色虛線是只抱股票：跌多少賠多少。紅線買 Put 在跌破履約價（−5%）後就不再多賠；黃線 Put 價差只保護 −5%～−11% 這一段；藍線領口用「放棄 +3.5% 以上的漲幅」換到幾乎免費的保護；紫線放空期貨則漲跌都被鎖成一條水平線。</p>
+    <h4>第一步：把持股換算成「台指曝險」</h4>
+    <p>股票和台指漲跌不會一模一樣，所以先算 <b>β（敏感度）</b>：台指漲 1%，你的 ETF 平均漲幾 %。0050 的 β 約 1，0050 正2（00631L）約 2。</p>
+    <p class="lformula">台指曝險 ＝ 持股市值 × β × 想保護的比例<br>需要的口數 ＝ 台指曝險 ÷（台指點數 × 每點金額）</p>
+    <p>每點金額：大台 200 元、小台 50 元、微台 10 元、台指選擇權 50 元。例如 0050 市值 200 萬、β=1、台指 37,000：200 萬 ÷（37,000×50）≈ 1.1 口小台或 1.1 口台指選擇權。正2 同樣市值要加倍，約 2.2 口。</p>
+    <h4>第二步：依你的需求挑方式</h4>
+    <div class="hdgms"><div class="hdgm"><div class="hdgt"><h3>買 Put</h3></div><div class="rows"><span>成本</span><span>付保險費</span><span>上漲</span><span>完全保留</span><span>大跌</span><span>跌破履約價後全擋</span><span>適合</span><span>怕股災、想保留上漲；IV 不高時最划算</span></div></div><div class="hdgm"><div class="hdgt"><h3>Put 價差</h3></div><div class="rows"><span>成本</span><span>保險費約省 3～5 成</span><span>上漲</span><span>完全保留</span><span>大跌</span><span>只擋一段，跌太深就沒保護</span><span>適合</span><span>IV 偏高、只想防「修正」而非崩盤</span></div></div><div class="hdgm"><div class="hdgt"><h3>領口</h3></div><div class="rows"><span>成本</span><span>接近 0</span><span>上漲</span><span>漲過 Call 履約價就封頂</span><span>大跌</span><span>跌破 Put 履約價後全擋</span><span>適合</span><span>不想花錢、可以接受少賺大漲</span></div></div><div class="hdgm"><div class="hdgt"><h3>放空期貨</h3></div><div class="rows"><span>成本</span><span>沒有保險費（只有轉倉、基差）</span><span>上漲</span><span>漲多少就抵掉多少</span><span>大跌</span><span>幾乎全擋</span><span>適合</span><span>短期看壞、或暫時不想賣股（例如不想實現獲利）</span></div></div></div>
+    <h4>網站怎麼推薦</h4><ul>
+      <li><b>IV 偏高（過去一年 70% 百分位以上）</b>：保險費貴，先推 Put 價差（或領口），用賣出的那一腳把貴的權利金賣回去。</li>
+      <li><b>IV 不高</b>：推單純買 Put，保護最完整、規則最簡單。</li>
+      <li><b>部位太小</b>（不到 1 口選擇權的曝險）：選擇權最少 1 口會過度避險，改推可以精準到微台 10 元/點的期貨。</li>
+      <li><b>Put 履約價</b>依你選的「最多能接受跌多少」（3%～12%）；越深越便宜，但自己要先吞掉的跌幅越多。</li></ul>
+    <h4>實務 SOP</h4><ul>
+      <li><b>長期持股選月選</b>：週選便宜但幾天就到期，要一直滾；月選量大、價差小，每月結算前幾天換到下個月。</li>
+      <li><b>市值變了要重算口數</b>：大漲大跌後曝險改變，尤其正2 每天重新調整成 2 倍，波動大時長期會偏離「台指的 2 倍」。</li>
+      <li><b>賣出的腳要留保證金</b>：領口的 Call、價差的賣出 Put、放空期貨都需要保證金，急漲急跌時可能被追繳。</li>
+      <li><b>避險不是賺錢工具</b>：股票沒跌時保險費就是成本，像車險一樣。目標是讓大跌時睡得著、不用被迫賣在低點。</li>
+      <li><b>還有沒算到的</b>：ETF 與台指的追蹤誤差、期貨正逆價差、配息、轉倉成本、手續費與稅。</li></ul>
+    <p>網站「<b>正股對沖</b>」頁會依你填的股數，用今天的真實報價算出每種方式要買賣哪個履約價、幾口、花多少錢，以及到期時跌 20%～漲 10% 的結果。</p>`;
   const list = [['a', '四種基本部位', basic], ['b', '價內、價平、價外', itm()], ['c', '權利金是怎麼組成的', premium() + '<p><b>內含價值</b>是現在就履約能拿到的部分；<b>時間價值</b>是為「未來還可能變有利」付的錢，通常價平最多，到期時歸零。</p>'],
     ['d', '什麼時候、用什麼結算', settle() + '<p>台指選用<b>加權指數</b>結算，不是台指期。到期日取 13:00～13:30 指數的簡單平均，價內自動履約、現金交割。</p>'],
     ['e', '勝率不等於賺錢', ev()], ['s', 'Sharpe 與 Sortino：賺得穩不穩', sharpe], ['f', '波動率與 σ 區間', bell() + '<p><b>IV</b> 是市場價格隱含的未來波動；<b>HV</b> 是過去實際的波動。IV 越高，權利金越貴，區間也越寬。</p>'],
     ['g', '時間價值會加速流失', theta()], ['h', '動手玩：價格與 Greeks', explorer + `<div class="lgk">${greeks.map(g => `<div><b>${g[0]}</b><span>${g[1]}</span><small>${g[2]}</small></div>`).join('')}</div>`],
     ['i', '策略圖鑑', strats], ['j', '賣方為什麼要保證金', margin() + '<p>買方最多賠權利金，不用保證金。賣方虧損可能遠大於權利金，所以要繳保證金；行情不利時還可能被追繳。組成<b>價差</b>後虧損有限，保證金通常也較低。</p>'],
-    ['r', '風控怎麼做', riskLesson], ['k', '常見誤解', myths.map(m => `<details class="lq"><summary>${m[0]}</summary><p>${m[1]}</p></details>`).join('')], ['l', '怎麼看待這個網站的數字', honest]];
+    ['r', '風控怎麼做', riskLesson], ['t', '持股怎麼避險（0050／正2）', hedgeLesson], ['k', '常見誤解', myths.map(m => `<details class="lq"><summary>${m[0]}</summary><p>${m[1]}</p></details>`).join('')], ['l', '怎麼看待這個網站的數字', honest]];
   root.innerHTML = `<nav class="ltoc">${list.map((x, i) => `<button data-l="${x[0]}">${i + 1}. ${x[1]}</button>`).join('')}</nav>` + list.map((x, i) => sec(x[0], i + 1, x[1], x[2])).join('') + '<p class="muted">本頁為投資教育內容，圖中數字都是範例，不是行情，也不是投資建議。</p>';
   root.querySelector('.ltoc').addEventListener('click', e => { const b = e.target.closest('button'); if (b) document.getElementById('L' + b.dataset.l).scrollIntoView({ behavior: 'smooth', block: 'start' }); });
 

@@ -617,9 +617,10 @@
         <div class="hdgms">${cards}</div>
       </div>
       <div class="card"><div class="card-h"><h2>到期時各種情境</h2><span class="muted">部位總損益（元），以今天市值為基準</span></div>${tbl}
-        <p class="note" style="padding:0;margin-top:6px">假設 ETF 漲跌＝台指漲跌 × β（${b.beta.toFixed(2)}），持有到 ${exp} 結算；${R.night ? `選擇權價格是把 ${S.opts.dataDate.slice(5).replace('-', '/')} 收盤報價依${R.night.idx ? '今天加權指數收盤' : '夜盤台指期'}<b>模型估算</b>的，不是實際報價（大漲大跌時隱含波動率常會跟著變，實際可能差很多），` : `選擇權用 ${S.opts.dataDate.slice(5).replace('-', '/')} 收盤委買／委賣價（賣出用委買、買進用委賣），`}每口每腳扣 1 點成本。未計期貨轉倉成本、正逆價差、ETF 配息與追蹤誤差。${HDG.sym === '00631L' ? '正2 多日下來的實際漲跌會因每日再平衡而偏離 2 倍（大跌時通常跌更多）。' : ''}本頁只是試算工具，不構成投資建議。</p>
+        <p class="note" style="padding:0;margin-top:6px">假設 ETF 漲跌＝台指漲跌 × β（${b.beta.toFixed(2)}），持有到 ${exp} 結算；${R.night ? `選擇權價格是把 ${S.opts.dataDate.slice(5).replace('-', '/')} 收盤報價依${R.night.idx ? '今天加權指數收盤' : '夜盤台指期'}<b>模型估算</b>的，不是實際報價（大漲大跌時隱含波動率常會跟著變，實際可能差很多），` : `選擇權用 ${S.opts.dataDate.slice(5).replace('-', '/')} 收盤委買／委賣價（賣出用委買、買進用委賣），`}每口每腳扣 1 點成本。未計期貨轉倉成本、正逆價差、ETF 配息與追蹤誤差。${HDG.sym === '00631L' ? '正2 多日下來的實際漲跌會因每日再平衡而偏離 2 倍（大跌時通常跌更多）。' : ''}本頁只是試算工具，不構成投資建議。<button class="link" id="hdgLearn">怎麼選？看對沖原理與 SOP ›</button></p>
       </div>`;
   }
+  $('hdgOut').addEventListener('click', e => { if (e.target.id !== 'hdgLearn') return; setTab('learn'); const x = document.getElementById('Lt'); if (x) x.scrollIntoView({ block: 'start', behavior: 'instant' }); });
   $('hdgSym').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; HDG.sym = b.dataset.s; hdgSave(); renderHedge(); });
   $('hdgRatio').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; HDG.ratio = +b.dataset.r; hdgSave(); renderHedge(); });
   $('hdgFloor').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; HDG.floor = +b.dataset.f; hdgSave(); renderHedge(); });
