@@ -12,7 +12,7 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon.svg">
 <title>台指選擇權 履約價勝率分析</title>
-<link rel="stylesheet" href="style.css?v=47">
+<link rel="stylesheet" href="style.css?v=48">
 </head>
 <body>
 <header class="appbar">
@@ -85,7 +85,7 @@
 
   <!-- 策略 -->
   <div class="pane" data-pane="strat">
-    <nav class="jumpnav" aria-label="策略頁快速跳轉"><button data-jump="strategies">🎯 推薦策略</button><button data-jump="rank">🏆 排名</button><button data-jump="btCard" class="hot">📊 歷史回測</button><button data-jump="builder">🧮 自組＋風控</button><button data-jump="distCard">📉 機率分布</button></nav>
+    <nav class="jumpnav" aria-label="策略頁快速跳轉"><button data-jump="strategies">🎯 推薦策略</button><button data-jump="rank">🏆 排名</button><button data-jump="lottoCard">🎰 樂透</button><button data-jump="btCard" class="hot">📊 歷史回測</button><button data-jump="builder">🧮 自組＋風控</button><button data-jump="distCard">📉 機率分布</button></nav>
     <div id="strategies" class="strategies"></div>
     <div class="card" id="rank">
       <div class="card-h"><h2>各到期日最佳風險調整報酬</h2><div class="seg sm" id="rankSeg"><button data-rk="all" class="on">全部</button><button data-rk="def">虧損有上限</button></div></div>
@@ -99,13 +99,19 @@
       <div id="rankBody"></div>
       <p class="note" style="padding:0;margin-top:8px">⚠ 這是模型排序，不是推薦：期望值為正，代表模型的看法和市場價格不同；「市場」欄是同一組合用市場隱含分布算的期望值，通常接近 0 或為負。模型含技術面方向傾向，回測沒有明顯預測力。買進價外選擇權勝率很低，期望值靠少數大賺撐起；賣方組合則常是「小賺多次、偶爾大賠」，Sharpe／Sortino 可能低估極端行情的風險，虧損無上限的組合尤其要小心。</p>
     </div>
+    <div class="card" id="lottoCard">
+      <div class="card-h"><h2>🎰 樂透型買方（兼避險）</h2><span class="muted" id="lottoSub"></span></div>
+      <p class="note" style="padding:0;margin:0 0 8px">買很便宜的價外 Put／Call：大部分時間會歸零，但遇到大跌（或大漲）可能賺回好幾倍；也能幫賣方部位擋住急跌急漲。先選你想押的情境：</p>
+      <div class="seg sm" id="lottoSeg"><button data-x="-0.03">跌 3%</button><button data-x="-0.05" class="on">跌 5%</button><button data-x="-0.08">跌 8%</button><button data-x="-0.12">跌 12%</button><button data-x="0.03">漲 3%</button><button data-x="0.05">漲 5%</button><button data-x="0.08">漲 8%</button></div>
+      <div id="lottoOut"></div>
+    </div>
     <div class="card" id="btCard">
-      <div class="card-h"><h2>賣方策略歷史回測</h2><span class="muted" id="btHSub"></span></div>
+      <div class="card-h"><h2>選擇權策略歷史回測</h2><span class="muted" id="btHSub"></span></div>
       <p class="note" style="padding:0;margin:0 0 8px">用<b>期交所真實歷史權利金</b>（收盤委買／委賣，沒有合理報價時用結算價）與<b>官方最後結算價</b>，模擬過去一年「每個到期日都照同一規則進場、持有到結算或觸發停損」的結果。</p>
-      <div class="seg sm" id="btStrat"><button data-s="sp" class="on">賣 Put</button><button data-s="sc">賣 Call</button><button data-s="ss">賣勒式</button><button data-s="bps">牛市價差</button><button data-s="bcs">熊市價差</button><button data-s="ic">鐵兀鷹</button></div>
+      <div class="seg sm" id="btStrat"><button data-s="sp" class="on">賣 Put</button><button data-s="sc">賣 Call</button><button data-s="ss">賣勒式</button><button data-s="bps">牛市價差</button><button data-s="bcs">熊市價差</button><button data-s="ic">鐵兀鷹</button><button data-s="lp">買 Put 樂透</button><button data-s="lc">買 Call 樂透</button></div>
       <div class="idea-f btf">
         <div class="ctl"><label for="btDte">進場時間</label><select id="btDte"><option value="1">到期前 1 天</option><option value="2">到期前 2 天</option><option value="3">到期前 3 天</option><option value="4">到期前 4 天</option><option value="5" selected>到期前 5 天</option><option value="7">到期前 7 天（量少）</option><option value="10">到期前 10 天（量少）</option><option value="15">到期前 15 天（量少）</option><option value="20">到期前 20 天（量少）</option></select></div>
-        <div class="ctl"><label for="btDelta">賣出腳 Delta</label><select id="btDelta"><option value="0.05">0.05（很遠）</option><option value="0.1">0.10</option><option value="0.15" selected>0.15</option><option value="0.2">0.20</option><option value="0.25">0.25</option><option value="0.3">0.30</option><option value="0.4">0.40</option><option value="0.5">0.50（價平）</option></select></div>
+        <div class="ctl"><label for="btDelta" id="btDeltaL">賣出腳 Delta</label><select id="btDelta"><option value="0.02">0.02（超遠）</option><option value="0.05">0.05（很遠）</option><option value="0.1">0.10</option><option value="0.15" selected>0.15</option><option value="0.2">0.20</option><option value="0.25">0.25</option><option value="0.3">0.30</option><option value="0.4">0.40</option><option value="0.5">0.50（價平）</option></select></div>
         <div class="ctl"><label for="btWidth">保護腳距離</label><select id="btWidth"><option value="200">200 點</option><option value="300">300 點</option><option value="500" selected>500 點</option><option value="1000">1000 點</option></select></div>
         <div class="ctl"><label for="btKind">契約</label><select id="btKind"><option value="all">全部</option><option value="W">週三週選</option><option value="F">週五週選</option><option value="M">月選</option></select></div>
         <div class="ctl"><label for="btStop">停損</label><select id="btStop"><option value="none">不停損</option><option value="x1">賠 1 倍權利金</option><option value="x2">賠 2 倍權利金</option><option value="x3">賠 3 倍權利金</option><option value="touch">指數越過賣出價</option></select></div>
@@ -182,11 +188,11 @@
 <div id="loading" class="loading"><div class="spinner"></div><p>正在讀取期交所最新資料…</p></div>
 <div id="tooltip" class="tooltip"></div>
 
-<script src="model.js?v=47"></script>
-<script src="charts.js?v=47"></script>
-<script src="review.js?v=47"></script>
-<script src="learn.js?v=47"></script>
-<script src="hist.js?v=47"></script>
-<script src="app.js?v=47"></script>
+<script src="model.js?v=48"></script>
+<script src="charts.js?v=48"></script>
+<script src="review.js?v=48"></script>
+<script src="learn.js?v=48"></script>
+<script src="hist.js?v=48"></script>
+<script src="app.js?v=48"></script>
 </body>
 </html>

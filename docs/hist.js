@@ -75,7 +75,7 @@ const Hist = (() => {
   }
   const STOPS = { none: '不停損', x1: '賠 1 倍權利金停損', x2: '賠 2 倍權利金停損', x3: '賠 3 倍權利金停損', touch: '指數越過賣出價停損' };
   const optCache = new WeakMap();   // 每筆報價快照的 Delta 只算一次（熱力圖會重複回測）
-  const DTES = [1, 2, 3, 4, 5, 7, 10, 15, 20], DELTAS = [0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5];
+  const DTES = [1, 2, 3, 4, 5, 7, 10, 15, 20], DELTAS = [0.02, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5];
   // 勝率熱力圖：同一策略、不同進場天數 × Delta
   function grid(p) {
     if (!D) return null;
@@ -97,18 +97,18 @@ const Hist = (() => {
       const pick = call => { let best = null; for (const o of opts) if (o.call === call && (!best || Math.abs(Math.abs(o.delta) - p.delta) < Math.abs(Math.abs(best.delta) - p.delta))) best = o; return best && Math.abs(Math.abs(best.delta) - p.delta) <= 0.06 ? best : null; };
       const at = k => opts.find(o => o.k === k);
       const legs = [];
-      const needP = ['sp', 'ss', 'bps', 'ic'].includes(p.strat), needC = ['sc', 'ss', 'bcs', 'ic'].includes(p.strat), wing = ['bps', 'bcs', 'ic'].includes(p.strat);
+      const needP = ['sp', 'ss', 'bps', 'ic', 'lp'].includes(p.strat), needC = ['sc', 'ss', 'bcs', 'ic', 'lc'].includes(p.strat), wing = ['bps', 'bcs', 'ic'].includes(p.strat), lq = ['lp', 'lc'].includes(p.strat) ? 1 : -1;   // lq＝主腳方向：買方樂透單為 +1
       let ok = true;
-      if (needP) { const s = pick(false); if (!s) ok = false; else { legs.push({ o: s, q: -1, t: 'P' }); if (wing) { const w = at(s.k - p.width); if (w) legs.push({ o: w, q: 1, t: 'P' }); else ok = false; } } }
-      if (needC) { const s = pick(true); if (!s) ok = false; else { legs.push({ o: s, q: -1, t: 'C' }); if (wing) { const w = at(s.k + p.width); if (w) legs.push({ o: w, q: 1, t: 'C' }); else ok = false; } } }
+      if (needP) { const s = pick(false); if (!s) ok = false; else { legs.push({ o: s, q: lq, t: 'P' }); if (wing) { const w = at(s.k - p.width); if (w) legs.push({ o: w, q: 1, t: 'P' }); else ok = false; } } }
+      if (needC) { const s = pick(true); if (!s) ok = false; else { legs.push({ o: s, q: lq, t: 'C' }); if (wing) { const w = at(s.k + p.width); if (w) legs.push({ o: w, q: 1, t: 'C' }); else ok = false; } } }
       if (!ok || !legs.length) continue;
       const credit = legs.reduce((a, l) => a + (l.q < 0 ? sellPx(l.o) : -buyPx(l.o)), 0);
-      if (!(credit >= 1)) continue;
+      if (!(lq < 0 ? credit >= 1 : -credit >= 1)) continue;   // 賣方權利金、買方成本都至少 1 點
       const S = D.fsp[c], pay = legs.reduce((a, l) => a + l.q * (l.t === 'C' ? Math.max(S - l.o.k, 0) : Math.max(l.o.k - S, 0)), 0);
       const holdPnl = credit + pay - COST * legs.length;   // 不停損、持有到結算
       let pnl = holdPnl, stop = null;
       // 停損：之後每個交易日收盤檢查（結算價判斷是否觸發，平倉用委買／委賣價）
-      if (p.stop && p.stop !== 'none') {
+      if (lq < 0 && p.stop && p.stop !== 'none') {
         const mult = { x1: 1, x2: 2, x3: 3 }[p.stop];
         for (const r of byC.get(c) || []) {
           if (r[0] <= d) continue;

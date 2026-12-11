@@ -367,7 +367,7 @@ table.btmap td.sel{outline:2px solid #fff;outline-offset:-1px}
 table.btmap td.na{background:var(--card2,#1b1f27);color:var(--muted);cursor:default}
 .table-wrap:has(> table.btmap){max-height:none}
 #btStrat button{white-space:nowrap}
-@media (max-width:760px){#btStrat{display:grid;grid-template-columns:repeat(3,1fr)} #btStrat button:nth-child(n+4){border-top:1px solid var(--line)} #btStrat button:nth-child(4){border-left:0}}
+@media (max-width:760px){#btStrat{display:grid;grid-template-columns:repeat(3,1fr)} #btStrat button:nth-child(n+4){border-top:1px solid var(--line)} #btStrat button:nth-child(3n+1){border-left:0}}
 .bth-h{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px}
 .bth-h .seg{width:auto;display:inline-flex}
 .subh small{font-weight:400;color:var(--muted);font-size:11.5px}
@@ -393,3 +393,6 @@ table.btstop td,table.btstop th{padding:6px 3px}
 .liqnote:empty{display:none}
 td.q-parity,span.q-parity{text-decoration:underline dotted var(--muted);text-underline-offset:3px}
 .nightadj{flex:1 1 100%;line-height:1.55;padding:6px 10px;border-radius:8px;background:rgba(255,183,43,.1);color:var(--text)}.nightadj .link{margin-left:4px}
+#lottoSeg{flex-wrap:wrap}table.lotto td small{display:block;color:var(--muted);font-size:11px}table.lotto td,table.lotto th{white-space:nowrap}table.lotto tr.sel td{background:rgba(255,138,31,.1)}
+@media (max-width:760px){#lottoSeg{display:grid;grid-template-columns:repeat(4,1fr)}#lottoSeg button{white-space:nowrap;border-top:1px solid var(--line)}#lottoSeg button:nth-child(-n+4){border-top:0}#lottoSeg button:nth-child(4n+1){border-left:0}table.lotto td,table.lotto th{padding-left:6px;padding-right:6px}}
+table.lotto{font-size:12.5px;width:100%}table.lotto td:first-child{min-width:0}

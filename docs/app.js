@@ -234,7 +234,7 @@
   function render() {
     if (!S.bars) return;
     S.R = compute();
-    renderQuote(); renderLiveBar(); renderOverview(); renderChain(); renderStrat(); renderTech(); renderChip(); renderMethod();
+    renderQuote(); renderLiveBar(); renderOverview(); renderChain(); renderStrat(); renderLotto(); renderTech(); renderChip(); renderMethod();
     drawActive(); requestAnimationFrame(() => requestAnimationFrame(drawActive));
     updateURL();
   }
@@ -524,6 +524,43 @@
     return { html, info, X: i => X(i), H };
   }
   let eqCur = null;
+  // ---------- 樂透型買方（兼避險） ----------
+  let lottoX = -0.05;
+  function renderLotto() {
+    const el = $('lottoOut'), R = S.R; if (!el || !R) return;
+    const down = lottoX < 0, t = down ? 'P' : 'C', St = R.F * (1 + lottoX), COSTP = 1;
+    $('lottoSub').textContent = `${R.c.expiry.slice(5).replace('-', '/')} 到期・${R.night ? '已依夜盤調整' : pxWhen(R)}`;
+    // 候選：價外、買價 ≥ 1 點、|Delta| ≤ 0.35、在情境價附近（買得到的價格用委賣價）
+    const cands = R.rows.filter(r => r.s[t] && (down ? r.k < R.F : r.k > R.F)).map(r => {
+      const o = r.s[t], px = down ? r.pb : r.cb, d = Math.abs(o.delta), intr = down ? Math.max(r.k - St, 0) : Math.max(St - r.k, 0);
+      const sl = slipOf(o) || {}, cost = px + COSTP;
+      return { r, k: r.k, o, px, d, intr, mult: intr / cost, net: intr - cost, be: down ? r.k - px : r.k + px, pM: down ? r.bpM : r.bcM, pW: down ? r.bpW : r.bcW, sl, liq: sl.lv !== 'hi' && o.vol > 0 };
+    }).filter(x => x.px >= 1 && x.d <= 0.35 && x.d > 0);
+    if (!cands.length) { el.innerHTML = '<p class="muted">這個到期日沒有可用的價外報價（買價至少 1 點、Delta 0.35 以內）。</p>'; return; }
+    const show = cands.filter(x => Math.abs(x.k - St) <= Math.max(1200, Math.abs(R.F - St) * 0.6)).sort((a, b) => down ? b.k - a.k : a.k - b.k).slice(0, 10);
+    const pool = cands.filter(x => x.liq && x.net > 0), best = pool.sort((a, b) => b.mult - a.mult)[0];
+    const row = x => `<tr class="${best && x.k === best.k ? 'sel' : ''}"><td>${best && x.k === best.k ? '⭐ ' : ''}<b>${f0(x.k)}${t}</b><small>Δ ${x.d.toFixed(2)}${x.d <= 0.08 ? '・🎰' : ''}${x.liq ? '' : '・<span class="down">量少/價差大</span>'}</small></td><td>${f0(x.px, 1)}<small>${f0(x.px * M.MULT)} 元</small></td><td class="${cls(x.net)}">${x.net > 0 ? `${f0(x.mult, 1)} 倍` : '歸零'}<small>${sgnTxt(x.net * M.MULT)} 元</small></td><td>${pct(x.pM, 0)}<small>模型 ${pct(x.pW, 0)}</small></td></tr>`;
+    // 避險：搭配本站推薦的賣方單腳（同方向），情境價時每口賣方要幾口樂透單才打平
+    const sh = down ? R.spC : R.scC; let hedge = '';
+    if (sh) {
+      const sk = sh.k, cr = down ? sh.ps : sh.cs, loss = (down ? Math.max(sk - St, 0) : Math.max(St - sk, 0)) - cr - COSTP;
+      // 避險腳要比賣出腳更價外（否則等於平倉），在情境價能賺錢，選「打平所需總成本」最低的
+      const hc = cands.filter(x => x.liq && x.net > 0 && (down ? x.k < sk : x.k > sk)).map(x => ({ x, n: Math.ceil(loss / x.net) })).sort((a, b) => a.n * (a.x.px + COSTP) - b.n * (b.x.px + COSTP))[0];
+      if (loss > 0 && !hc) hedge = `<p class="btplain">🛡️ 本站推薦的「賣 ${f0(sk)}${t}」在${down ? '跌' : '漲'}到 ${f0(St)} 時每口賠 ${f0(loss * M.MULT)} 元，但比它更價外、又有成交量的履約價在這個情境都賺不到錢，樂透單擋不住，建議直接做價差單或設停損。</p>`;
+      else if (loss > 0) {
+        const n = hc.n, h = hc.x, costN = n * (h.px + COSTP), keep = cr - costN;
+        hedge = `<p class="btplain">🛡️ <b>拿來避險</b>：本站推薦的「賣 ${f0(sk)}${t}」收 ${f0(cr, 1)} 點，指數${down ? '跌' : '漲'}到 ${f0(St)} 時每口賠 <b class="down">${f0(loss * M.MULT)} 元</b>。每賣 1 口，搭配買 <b>${n} 口 ${f0(h.k)}${t}</b>（最省的組合）就能在這個情境打平；代價是每次花 ${f0(costN, 1)} 點，${keep > 0 ? `權利金淨收剩 <b>${f0(keep, 1)} 點</b>（${pct(keep / cr, 0)}）` : '<b class="down">避險成本比收到的權利金還多，不划算</b>，可改用價差單'}。${down ? '跌得比情境更深時，樂透單賺更多，可以繼續抵銷。' : ''}</p>`;
+      } else hedge = `<p class="btplain">🛡️ 本站推薦的「賣 ${f0(sk)}${t}」在${down ? '跌' : '漲'}到 ${f0(St)} 時還不會虧損，這個情境不需要避險；可改選更大的${down ? '跌' : '漲'}幅看看。</p>`;
+    }
+    el.innerHTML = `<p class="btplain">情境：到期時指數${down ? '跌' : '漲'} ${pct(Math.abs(lottoX), 0)}，約 <b>${f0(St)}</b>（目前遠期價 ${f0(R.F)}）。${best ? `⭐ 這個情境下報酬倍數最高、又有成交量的是 <b>${f0(best.k)}${t}</b>：買價 ${f0(best.px, 1)} 點（${f0(best.px * M.MULT)} 元），${down ? '跌' : '漲'}到 ${f0(St)} 可回收 <b class="up">${f0(best.mult, 1)} 倍</b>；但市場估計到期能賺錢的機率只有 <b>${pct(best.pM, 0)}</b>。` : '這個情境下沒有能賺錢、又有成交量的履約價，試試更大的幅度。'}</p>
+      <div class="table-wrap"><table class="cmp lotto"><thead><tr><th>履約價</th><th>買價</th><th>情境到期</th><th>勝率</th></tr></thead><tbody>${show.map(row).join('')}</tbody></table></div>
+      ${hedge}
+      <p class="note" style="padding:0;margin-top:6px">買價用收盤委賣價（實際要付的價格），倍數＝情境到期價值 ÷（買價＋1 點成本）。「勝率」＝到期越過損益兩平、真的賺錢的機率（大字＝市場隱含、小字＝技術模型）。樂透單<b>大部分時間會歸零</b>，期望值通常是負的；只用輸得起的小錢，當成保險費或彩券，不要重壓。<button class="link" id="lottoBt">看這類買法過去一年的回測 ›</button></p>`;
+  }
+  document.addEventListener('click', e => {
+    const b = e.target.closest && e.target.closest('#lottoSeg button'); if (b) { lottoX = +b.dataset.x; $('lottoSeg').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); renderLotto(); return; }
+    if (e.target.id === 'lottoBt') { const s = lottoX < 0 ? 'lp' : 'lc'; $('btStrat').querySelectorAll('button').forEach(x => x.classList.toggle('on', x.dataset.s === s)); $('btDelta').value = '0.05'; $('btDte').value = '5'; renderHistBt(); $('btCard').scrollIntoView({ block: 'start', behavior: 'instant' }); }
+  });
   // 保證金：用期交所「目前」公告的 A/B/C 值，依進場時指數與現在指數的比例縮放（期交所會隨指數與波動調整，歷史值未保存，屬近似）
   function btMargin(r) {
     if (!S.margin || !S.R || !(S.R.idxPx > 0)) return null;
@@ -544,7 +581,8 @@
   function renderHistBt() {
     const el = $('btHOut'); if (!el) return;
     if (!Hist.ready()) { el.innerHTML = location.protocol.startsWith('http') ? '<p class="muted">歷史資料載入中…</p>' : '<p class="muted">歷史回測需用雲端網址或 start.bat 開啟。</p>'; return; }
-    const p = btParams(), wing = ['bps', 'bcs', 'ic'].includes(p.strat); $('btWidth').disabled = !wing;
+    const p = btParams(), wing = ['bps', 'bcs', 'ic'].includes(p.strat), isLong = ['lp', 'lc'].includes(p.strat); $('btWidth').disabled = !wing;
+    $('btStop').disabled = isLong; if (isLong) p.stop = 'none'; $('btDeltaL').textContent = isLong ? '買進腳 Delta' : '賣出腳 Delta';
     const r = Hist.backtest(p);
     if (!r || !r.n) { el.innerHTML = '<p class="muted">這組條件在過去一年找不到符合的交易（可能沒有接近該 Delta 的履約價，或權利金不到 1 點）。</p>'; $('btHSub').textContent = ''; return; }
     $('btHSub').textContent = `${Hist.ds(r.from).slice(2).replace(/-/g, '/')}～${Hist.ds(r.to).slice(2).replace(/-/g, '/')}・${r.n} 筆`;
@@ -565,7 +603,7 @@
     const big = r.trades.filter(t => t.pnl < 0).sort((a, b) => a.pnl - b.pnl), gain = r.trades.filter(t => t.pnl > 0).reduce((a, t) => a + t.pnl, 0);
     let k = 0, acc = 0; while (k < big.length && acc < gain) acc += -big[k++].pnl;
     const plain = r.total >= 0 ? `過去一年照這個規則做 ${r.n} 次，賺 ${r.trades.filter(t => t.pnl > 0).length} 次，<b class="up">累計賺 ${f0(r.total * Hist.MULT)} 元</b>（每次 1 組）。最慘一次賠 ${f0(-r.worst * Hist.MULT)} 元，要確定自己扛得住。` : `過去一年照這個規則做 ${r.n} 次，賺 ${r.trades.filter(t => t.pnl > 0).length} 次，但<b class="down">累計賠 ${f0(-r.total * Hist.MULT)} 元</b>${k > 0 && k <= 5 ? `——光是最慘的 ${k} 次就把所有獲利吐光` : ''}。`;
-    const cmp = Object.keys(Hist.STOPS).map(s => { const x = s === p.stop ? r : Hist.backtest({ ...p, stop: s }); return x && x.n ? `<tr class="${s === p.stop ? 'sel' : ''}" data-stop="${s}"><td>${STOP_SHORT[s]}</td><td>${pct(x.win, 0)}</td><td class="${cls(x.mean)}">${sgnTxt(x.mean * Hist.MULT)}</td><td class="down">${wan(x.worst * Hist.MULT)}</td><td class="${cls(x.total)}">${wan(x.total * Hist.MULT, 1)}</td></tr>` : ''; }).join('');
+    const cmp = isLong ? '' : Object.keys(Hist.STOPS).map(s => { const x = s === p.stop ? r : Hist.backtest({ ...p, stop: s }); return x && x.n ? `<tr class="${s === p.stop ? 'sel' : ''}" data-stop="${s}"><td>${STOP_SHORT[s]}</td><td>${pct(x.win, 0)}</td><td class="${cls(x.mean)}">${sgnTxt(x.mean * Hist.MULT)}</td><td class="down">${wan(x.worst * Hist.MULT)}</td><td class="${cls(x.total)}">${wan(x.total * Hist.MULT, 1)}</td></tr>` : ''; }).join('');
     el.innerHTML = hm + `<h4 class="subh">選定：進場前 ${p.dte} 天・Delta ${p.delta.toFixed(2)}・${Hist.STOPS[p.stop]}</h4>
       <p class="btplain">${plain}${p.dte >= 7 ? `<br><span class="muted">⚠ 到期前 ${p.dte} 天時這個契約通常還不是主力、成交量很少，回測用的收盤委買委賣價不一定真的成交得到；到期前 1～5 天的結果比較可信。</span>` : ''}</p><div class="bstats">
         ${st('勝率', pct(r.win, 0), `${r.n} 筆中賺錢的比例`, r.win >= 0.5 ? 'up' : 'down')}
@@ -573,8 +611,8 @@
         ${st('累計損益', `${sgnTxt(r.total * Hist.MULT)} 元`, `每次 1 組，共 ${r.n} 次`, cls(r.total))}
         ${st('最慘一筆', `${y(r.worst)} 元`, `最好一筆 ${sgnTxt(r.best * Hist.MULT)} 元`, 'down')}
         ${st('最大回落', `${y(r.mdd)} 元`, '累計損益從高點最多掉多少', 'down')}
-        ${p.stop === 'none' ? st('被打穿比例', pct(r.breach, 0), '結算價越過賣出履約價') : st('停損觸發', pct(r.stopped, 0), `停損讓累計${r.saved >= 0 ? '少賠' : '多賠'} ${f0(Math.abs(r.saved) * Hist.MULT)} 元（不停損累計 ${sgnTxt(r.holdTotal * Hist.MULT)} 元）`, r.saved >= 0 ? 'up' : 'down')}
-        ${st('平均收權利金', `${f0(r.avgCredit, 1)} 點`, `≈ ${f0(r.avgCredit * Hist.MULT)} 元（扣成本前）`)}
+        ${isLong ? (() => { const big = r.trades.filter(t => t.pnl >= 4 * -t.credit).length, mx = Math.max(...r.trades.map(t => (t.pnl - t.credit) / -t.credit)); return st('大賺（賺 4 倍以上）', `${big} 次`, `${r.n} 次中；最多一次回收成本的 ${f0(mx, 0)} 倍`, big ? 'up' : ''); })() : p.stop === 'none' ? st('被打穿比例', pct(r.breach, 0), '結算價越過賣出履約價') : st('停損觸發', pct(r.stopped, 0), `停損讓累計${r.saved >= 0 ? '少賠' : '多賠'} ${f0(Math.abs(r.saved) * Hist.MULT)} 元（不停損累計 ${sgnTxt(r.holdTotal * Hist.MULT)} 元）`, r.saved >= 0 ? 'up' : 'down')}
+        ${isLong ? st('平均買進成本', `${f0(-r.avgCredit, 1)} 點`, `≈ ${f0(-r.avgCredit * Hist.MULT)} 元／口（扣成本前）`) : st('平均收權利金', `${f0(r.avgCredit, 1)} 點`, `≈ ${f0(r.avgCredit * Hist.MULT)} 元（扣成本前）`)}
         ${st('Sharpe／Sortino', `${isFinite(r.sharpe) ? r.sharpe.toFixed(2) : '—'}／${isFinite(r.sortino) ? r.sortino.toFixed(2) : '—'}`, '每筆計算，非年化')}
       </div>
       ${mg ? `<h4 class="subh">用保證金看報酬<small>（每次 1 組）</small></h4>
@@ -588,8 +626,8 @@
         ${st('約年化', mg.ret <= -1 ? '—' : `${sgnTxt(mg.annual * 100, 1)}%`, mg.ret <= -1 ? '已賠超過準備的資金' : `以 ${f0(mg.span)} 天換算`, cls(mg.annual))}
       </div>
       <p class="note" style="padding:0;margin:4px 0 10px">保證金用期交所目前公告的 A/B/C 值（${mg.date}），依當時指數高低等比例換算；期交所歷史上調整過的值沒有保存，所以是近似。只算進場時的原始保證金，持有期間行情不利時保證金會變高（可能被追繳），這裡沒有模擬。</p>` : ''}
-      <h4 class="subh">同一設定、不同停損方式比較<small>（點一列切換）</small></h4>
-      <div class="table-wrap"><table class="cmp btstop"><thead><tr><th>停損</th><th>勝率</th><th>平均</th><th>最慘</th><th>累計</th></tr></thead><tbody>${cmp}</tbody></table></div>
+      ${isLong ? `<p class="note" style="padding:0">買方樂透單：最多賠掉買進成本（不需保證金、不會被追繳），勝率很低，靠少數大跌／大漲一次賺回好幾倍。持有到結算，不設停損。</p>` : `<h4 class="subh">同一設定、不同停損方式比較<small>（點一列切換）</small></h4>
+      <div class="table-wrap"><table class="cmp btstop"><thead><tr><th>停損</th><th>勝率</th><th>平均</th><th>最慘</th><th>累計</th></tr></thead><tbody>${cmp}</tbody></table></div>`}
       <h4 class="subh">資金曲線（元，每次 1 組）<small>（點／滑過圖看每一筆）</small></h4>
       ${(eqCur = equityChart(r, p)).html}
       <h4 class="subh">虧最多的 5 筆</h4>
