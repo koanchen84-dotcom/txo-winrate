@@ -234,7 +234,7 @@
   function render() {
     if (!S.bars) return;
     S.R = compute();
-    renderQuote(); renderLiveBar(); renderOverview(); renderChain(); renderStrat(); renderLotto(); renderTech(); renderChip(); renderMethod();
+    renderQuote(); renderLiveBar(); renderOverview(); renderChain(); renderStrat(); renderLotto(); renderHedge(); renderTech(); renderChip(); renderMethod();
     drawActive(); requestAnimationFrame(() => requestAnimationFrame(drawActive));
     updateURL();
   }
@@ -524,6 +524,98 @@
     return { html, info, X: i => X(i), H };
   }
   let eqCur = null;
+  // ---------- 正股對沖專區（0050／00631L） ----------
+  const HDG_DEF = { '0050': { name: '0050 元大台灣50', beta: 1 }, '00631L': { name: '00631L 元大台灣50正2', beta: 2 } };
+  const HDG = Object.assign({ sym: '0050', pos: {}, ratio: 1, floor: 0.05 }, (() => { try { return JSON.parse(localStorage.getItem('hedgeIn')) || {}; } catch (_) { return {}; } })());
+  const hdgPos = () => (HDG.pos[HDG.sym] = HDG.pos[HDG.sym] || { shares: '', cost: '', px: '' });   // 兩檔各自記住持股
+  const hdgSave = () => { try { localStorage.setItem('hedgeIn', JSON.stringify(HDG)); } catch (_) { } };
+  const etfSeries = sym => ((S.raw && S.raw.etf && S.raw.etf[sym]) || []).filter(r => r[1] > 0);
+  // β：ETF 日報酬對台指期近月日報酬迴歸（同一天），剔除單日 ±15% 以上（分割等異常）；樣本不足用理論值（0050＝1、正2＝2）
+  function etfBeta(sym) {
+    const e = etfSeries(sym), fut = closesMap(), xs = [], ys = [];
+    for (let i = 1; i < e.length; i++) {
+      const a = fut.get(e[i - 1][0]), b = fut.get(e[i][0]); if (!(a > 0 && b > 0)) continue;
+      const x = Math.log(b / a), y = Math.log(e[i][1] / e[i - 1][1]); if (Math.abs(x) > 0.15 || Math.abs(y) > 0.15) continue;
+      xs.push(x); ys.push(y);
+    }
+    const n = xs.length; if (n < 20) return { beta: HDG_DEF[sym].beta, n, r2: NaN, est: true };
+    const mx = xs.reduce((a, b) => a + b, 0) / n, my = ys.reduce((a, b) => a + b, 0) / n; let sxy = 0, sxx = 0, syy = 0;
+    for (let i = 0; i < n; i++) { sxy += (xs[i] - mx) * (ys[i] - my); sxx += (xs[i] - mx) ** 2; syy += (ys[i] - my) ** 2; }
+    return { beta: sxy / sxx, n, r2: sxy * sxy / (sxx * syy), est: false };
+  }
+  const futMg = name => { const r = ((S.raw && S.raw.futMargin) || []).find(x => x.Contract === name); return r ? M.num(r.InitialMargin) : NaN; };
+  function hdgSync() {
+    const set = (id, v) => { const e = $(id); if (e && document.activeElement !== e) e.value = v; };
+    const ps = hdgPos(); set('hdgShares', ps.shares); set('hdgCost', ps.cost); set('hdgPx', ps.px);
+    $('hdgSym').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.s === HDG.sym));
+    $('hdgRatio').querySelectorAll('button').forEach(b => b.classList.toggle('on', +b.dataset.r === +HDG.ratio));
+    $('hdgFloor').querySelectorAll('button').forEach(b => b.classList.toggle('on', +b.dataset.f === +HDG.floor));
+  }
+  function renderHedge() {
+    const el = $('hdgOut'), R = S.R; if (!el || !R) return;
+    hdgSync();
+    const ser = etfSeries(HDG.sym), last = ser[ser.length - 1], autoPx = last ? last[1] : NaN, def = HDG_DEF[HDG.sym];
+    $('hdgPx').placeholder = isFinite(autoPx) ? String(autoPx) : '請輸入';
+    $('hdgSub').textContent = last ? `${Hist.ds(last[0]).slice(5).replace('-', '/')} 收盤 ${autoPx}` : '尚未取得股價，請自行輸入';
+    const ps = hdgPos(), px = +ps.px > 0 ? +ps.px : autoPx, sh = +ps.shares;
+    if (!(sh > 0) || !(px > 0)) { el.innerHTML = `<div class="card"><p class="muted">👆 先填入<b>持有股數</b>${isFinite(autoPx) ? '' : '和<b>目前股價</b>'}，下面就會算出你的台指曝險和各種保護方式。</p></div>`; return; }
+    const V = sh * px, cost = +ps.cost, unreal = cost > 0 ? V - cost : NaN, b = etfBeta(HDG.sym), ratio = +HDG.ratio;
+    const E = V * b.beta * ratio;   // 要保護的台指曝險（元／台指漲跌 100%）
+    const bars = S.bars, Ff = R.night ? R.night.c : bars[bars.length - 1].c, F = R.F, perPt = V * b.beta / Ff;
+    // 期貨：以微台為單位湊口數（大台 200、小台 50、微台 10 元／點）
+    const nU = Math.max(0, Math.round(E / (Ff * 10))), tx = Math.floor(nU / 20), mtx = Math.floor((nU - tx * 20) / 5), tmf = nU - tx * 20 - mtx * 5, fUnits = tx * 200 + mtx * 50 + tmf * 10;
+    const fMg = tx * futMg('臺股期貨') + mtx * futMg('小型臺指') + tmf * futMg('微型臺指期貨');
+    const fTxt = [tx && `大台 ${tx} 口`, mtx && `小台 ${mtx} 口`, tmf && `微台 ${tmf} 口`].filter(Boolean).join('＋') || '不到 1 口微台';
+    // 選擇權：TXO 每點 50 元，口數＝曝險 ÷（遠期價 × 50）
+    const N = Math.max(1, Math.round(E / (F * 50))), COSTP = 1, covO = N * F * 50 / (V * b.beta), covF = fUnits * Ff / (V * b.beta), overO = covO > ratio * 1.3;
+    const covTxt = (c, ov) => `實際保護約 <b>${pct(c, 0)}</b> 的部位${ov ? '<br><span class="down">⚠ 部位小於 1 口台指選擇權的對沖量（1 口約 ' + wan(F * 50) + ' 元台指曝險），買 1 口會過度避險：大跌時多賺、平時保險費也多付；可改用微台期貨精準調整</span>' : ''}`;
+    const puts = R.rows.filter(r => r.s.P && r.k < F && r.pb > 0), calls = R.rows.filter(r => r.s.C && r.k > F && r.cs > 0);
+    const pick = (arr, tgt) => arr.slice().sort((a, b) => Math.abs(a.k - tgt) - Math.abs(b.k - tgt))[0];
+    const p1 = pick(puts, F * (1 - HDG.floor));
+    const p2 = p1 ? pick(puts.filter(r => r.k < p1.k), p1.k - Math.max(500, Math.round(F * 0.06 / 100) * 100)) : null;
+    const cc = p1 ? calls.filter(r => r.k >= F * 1.01).sort((a, b) => Math.abs(a.cs - p1.pb) - Math.abs(b.cs - p1.pb))[0] : null;
+    const cPut = p1 ? N * (p1.pb + COSTP) * M.MULT : NaN, cSpr = p1 && p2 ? N * (p1.pb - p2.ps + 2 * COSTP) * M.MULT : NaN, cCol = p1 && cc ? N * (p1.pb - cc.cs + 2 * COSTP) * M.MULT : NaN;
+    const colMg = p1 && cc ? marginFor([{ type: 'C', k: cc.k, prem: cc.cs, qty: -N }, { type: 'P', k: p1.k, prem: p1.pb, qty: N }]) : null;
+    const etfPL = m => V * b.beta * m;
+    const pay = { fut: m => -fUnits * Ff * m, put: m => { const St = F * (1 + m); return p1 ? N * M.MULT * Math.max(p1.k - St, 0) - cPut : NaN; },
+      spr: m => { const St = F * (1 + m); return p1 && p2 ? N * M.MULT * (Math.max(p1.k - St, 0) - Math.max(p2.k - St, 0)) - cSpr : NaN; },
+      col: m => { const St = F * (1 + m); return p1 && cc ? N * M.MULT * (Math.max(p1.k - St, 0) - Math.max(St - cc.k, 0)) - cCol : NaN; } };
+    const ivs = ivStatsNow(R), ivHi = ivs && ivs.pctile >= 0.7, short = R.n < 4;
+    const rec = overO && nU >= 1 ? 'fut' : ivHi ? 'spr' : 'put';
+    const exp = R.c.expiry.slice(5).replace('-', '/'), days = R.n;
+    const card = (key, title, tag, body) => `<div class="hdgm ${rec === key ? 'fav' : ''}"><div class="hdgt"><h3>${title}</h3>${rec === key ? '<span class="badge up">推薦</span>' : `<span class="muted">${tag}</span>`}</div>${body}</div>`;
+    const rowsKV = arr => `<div class="rows">${arr.map(([a, v]) => `<span>${a}</span><span>${v}</span>`).join('')}</div>`;
+    const m10 = -0.1;
+    const cards = [
+      card('put', '① 買 Put（保險）', '最直覺', p1 ? rowsKV([['買進', `<b>${N} 口 ${f0(p1.k)} Put</b>（${exp} 到期）`], ['保險費', `${f0(cPut)} 元（部位的 ${pct(cPut / V, 2)}，每交易日約 ${f0(cPut / Math.max(1, days))} 元）`], ['保護從哪開始', `台指跌破 ${f0(p1.k)}（約 −${pct(1 - p1.k / F, 1)}）`], ['保護比例', covTxt(covO, overO)], ['跌 10% 時', `不避險 <b class="down">${wan(etfPL(m10), 1)}</b> → 避險後 <b class="${cls(etfPL(m10) + pay.put(m10))}">${wan(etfPL(m10) + pay.put(m10), 1)}</b>`]]) + '<p class="note">優點：上漲完全不受限、最多只賠保險費。缺點：每期都要付錢，波動率高時特別貴。</p>' : '<p class="muted">這個到期日找不到合適的 Put 報價。</p>'),
+      card('spr', '② Put 價差（便宜的保險）', '省保險費', p1 && p2 ? rowsKV([['組合', `買 ${N} 口 ${f0(p1.k)} Put＋賣 ${N} 口 ${f0(p2.k)} Put`], ['保險費', `${f0(cSpr)} 元（部位的 ${pct(cSpr / V, 2)}，比單買 Put 省 ${pct(1 - cSpr / cPut, 0)}）`], ['保護範圍', `台指 ${f0(p1.k)} ～ ${f0(p2.k)} 之間；跌破 ${f0(p2.k)} 後不再保護`], ['保護比例', covTxt(covO, overO)], ['跌 10% 時', `避險後 <b class="${cls(etfPL(m10) + pay.spr(m10))}">${wan(etfPL(m10) + pay.spr(m10), 1)}</b>`]]) + '<p class="note">優點：便宜，買方價差不需保證金。缺點：只擋中等跌幅，股災級大跌時保護有上限。</p>' : '<p class="muted">這個到期日找不到合適的價差報價。</p>'),
+      card('col', '③ 領口（零成本保護）', '用上漲換保險', p1 && cc ? rowsKV([['組合', `買 ${N} 口 ${f0(p1.k)} Put＋賣 ${N} 口 ${f0(cc.k)} Call`], ['淨成本', `${cCol >= 0 ? f0(cCol) + ' 元' : '倒收 ' + f0(-cCol) + ' 元'}（含手續費）`], ['代價', `台指漲過 ${f0(cc.k)}（約 +${pct(cc.k / F - 1, 1)}）以上的獲利被 Call 吃掉`], ['保護比例', covTxt(covO, overO)], ['保證金', colMg ? `賣 Call 約需 ${f0(colMg.init)} 元` : '依期貨商計算']]) + '<p class="note">優點：幾乎不用花錢。缺點：放棄大漲的獲利；賣 Call 要保證金，急漲時可能被追繳。</p>' : '<p class="muted">這個到期日找不到合適的領口報價。</p>'),
+      card('fut', '④ 放空台指期（全面鎖住）', '最便宜但上下都鎖', rowsKV([['放空', `<b>${fTxt}</b>（近月台指期約 ${f0(Ff)}）`], ['避險金額', `${wan(fUnits * Ff)} 元（目標 ${wan(E)} 元，實際保護約 ${pct(covF, 0)}）`], ['原始保證金', isFinite(fMg) ? `約 ${f0(fMg)} 元` : '依期貨商公告'], ['跌 10% 時', `避險後 <b class="${cls(etfPL(m10) + pay.fut(m10))}">${wan(etfPL(m10) + pay.fut(m10), 1)}</b>`]]) + '<p class="note">優點：沒有保險費，口數可調得很精準（微台每點 10 元）。缺點：上漲時期貨賠錢、抵掉股票的漲幅；每月要轉倉，大漲時要補保證金。</p>')
+    ].join('');
+    const sc = [-0.2, -0.1, -0.05, 0, 0.05, 0.1];
+    const tbl = `<div class="table-wrap"><table class="cmp hdgtbl"><thead><tr><th>台指到期</th><th>不避險</th><th>買 Put</th><th>Put 價差</th><th>領口</th><th>期貨</th></tr></thead><tbody>${sc.map(m => { const base = etfPL(m), c = v => isFinite(v) ? `<td class="${cls(v)}">${wan(v, 1)}</td>` : '<td>—</td>'; return `<tr><td>${m > 0 ? '漲' : m < 0 ? '跌' : '持平'} ${m ? pct(Math.abs(m), 0) : ''}<small>${f0(F * (1 + m))}</small></td>${c(base)}${c(base + pay.put(m))}${c(base + pay.spr(m))}${c(base + pay.col(m))}${c(base + pay.fut(m))}</tr>`; }).join('')}</tbody></table></div>`;
+    const why = overO && nU >= 1 ? `你的部位只需要約 ${(E / (F * 50)).toFixed(2)} 口台指選擇權，選擇權最少 1 口會<b>過度避險</b>，所以優先推薦口數能調得很細的<b>微台期貨</b>；如果想保留上漲空間，仍可買 1 口 Put 當「超額保險」。` : ivHi ? `目前 IV 在過去一年的 ${pct(ivs.pctile, 0)} 百分位，保險費偏貴，所以優先推薦 <b>Put 價差</b>（或零成本的領口）。` : `目前 IV ${ivs ? `在過去一年的 ${pct(ivs.pctile, 0)} 百分位，` : ''}保險費不算貴，優先推薦最單純的 <b>買 Put</b>。`;
+    el.innerHTML = `<div class="card"><div class="card-h"><h2>你的部位</h2><span class="muted">${def.name}</span></div>
+        <div class="bstats">
+          <div class="bst"><div class="t">市值</div><div class="v">${wan(V)} 元</div><div class="d">${f0(sh)} 股 × ${px}</div></div>
+          <div class="bst"><div class="t">未實現損益</div><div class="v ${cls(unreal)}">${isFinite(unreal) ? wan(unreal, 1) + ' 元' : '—'}</div><div class="d">${cost > 0 ? `成本均價 ${f0(cost / sh, 2)}（${sgnTxt(unreal / cost * 100, 1)}%）` : '填入成本可計算'}</div></div>
+          <div class="bst"><div class="t">對台指的敏感度 β</div><div class="v">${b.beta.toFixed(2)}</div><div class="d">${b.est ? '資料不足，用理論值' : `過去 ${b.n} 個交易日迴歸，相關性 R² ${b.r2.toFixed(2)}`}</div></div>
+          <div class="bst"><div class="t">台指每漲跌 1 點</div><div class="v">${f0(perPt)} 元</div><div class="d">台指跌 1,000 點 ≈ 你賠 ${wan(perPt * 1000)} 元</div></div>
+        </div>
+        <p class="btplain">要保護 ${pct(ratio, 0)} 的部位，相當於要對沖 <b>${wan(E)} 元</b>的台指曝險，大約是 <b>${(E / (Ff * 50)).toFixed(1)} 口小台</b>或 <b>${(E / (F * 50)).toFixed(1)} 口台指選擇權</b>。${HDG.sym === '00631L' ? '<br>⚠ 正2 每天重新調整成 2 倍，波動大時長期報酬會偏離「台指的 2 倍」，避險口數要定期依最新市值重算。' : ''}</p>
+      </div>
+      <div class="card"><div class="card-h"><h2>四種保護方式</h2><span class="muted">${exp} 到期・剩 ${nTxt(days)} 個交易日${R.night ? '・已依夜盤調整' : ''}</span></div>
+        <p class="btplain">${why}${short ? `<br>⚠ 這個到期日只剩 ${nTxt(days)} 個交易日，保護很快就到期；長期持股建議在上方改選<b>月選</b>（量較大），每月滾動。` : ''}</p>
+        <div class="hdgms">${cards}</div>
+      </div>
+      <div class="card"><div class="card-h"><h2>到期時各種情境</h2><span class="muted">部位總損益（元），以今天市值為基準</span></div>${tbl}
+        <p class="note" style="padding:0;margin-top:6px">假設 ETF 漲跌＝台指漲跌 × β（${b.beta.toFixed(2)}），持有到 ${exp} 結算；選擇權用收盤委買／委賣價（賣出用委買、買進用委賣），每口每腳扣 1 點成本。未計期貨轉倉成本、正逆價差、ETF 配息與追蹤誤差。${HDG.sym === '00631L' ? '正2 多日下來的實際漲跌會因每日再平衡而偏離 2 倍（大跌時通常跌更多）。' : ''}本頁只是試算工具，不構成投資建議。</p>
+      </div>`;
+  }
+  $('hdgSym').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; HDG.sym = b.dataset.s; hdgSave(); renderHedge(); });
+  $('hdgRatio').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; HDG.ratio = +b.dataset.r; hdgSave(); renderHedge(); });
+  $('hdgFloor').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; HDG.floor = +b.dataset.f; hdgSave(); renderHedge(); });
+  [['hdgShares', 'shares'], ['hdgCost', 'cost'], ['hdgPx', 'px']].forEach(([id, k]) => $(id).addEventListener('input', () => { hdgPos()[k] = $(id).value; hdgSave(); renderHedge(); }));
   // ---------- 樂透型買方（兼避險） ----------
   let lottoX = -0.05;
   function renderLotto() {

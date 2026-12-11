@@ -282,6 +282,31 @@ function Max-Date([string]$Json) {
 # 當日來源比 OpenAPI 新（或同一天）就用當日來源
 function Pick-Newer([string]$Same, [string]$Api) { if ($Same -and (Has-Rows $Same) -and (Max-Date $Same) -ge (Max-Date $Api)) { return $Same } return $Api }
 
+# 正股對沖專區：0050、00631L（元大台灣50正2）近 6 個月每日收盤（證交所個股日成交資訊）
+# 輸出 {"0050":[[yyyyMMdd,收盤],...],"00631L":[...]}；過去月份快取不重抓，當月 20 分鐘
+function Get-EtfHistory([int]$Months = 6) {
+    $out = New-Object System.Collections.Generic.List[string]
+    $now = Get-TwNow; $m0 = $now.Date.AddDays(1 - $now.Day)
+    foreach ($code in '0050', '00631L') {
+        $rows = New-Object System.Collections.Generic.List[string]
+        for ($i = $Months - 1; $i -ge 0; $i--) {
+            $m = $m0.AddMonths(-$i); $tag = $m.ToString('yyyyMM')
+            try {
+                $txt = Get-WebText "etf_${code}_$tag" "https://www.twse.com.tw/rwd/zh/afterTrading/STOCK_DAY?date=$($m.ToString('yyyyMMdd'))&stockNo=$code&response=json" '"stat":"OK"' $(if ($i -gt 0) { 100000 } else { 20 })
+                if (-not $txt) { continue }
+                foreach ($r in ($txt | ConvertFrom-Json).data) {
+                    $d = "$($r[0])".Split('/'); if ($d.Count -ne 3) { continue }
+                    $c = "$($r[6])" -replace ',', ''; $v = 0.0
+                    if (-not [double]::TryParse($c, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$v) -or $v -le 0) { continue }
+                    $rows.Add('[' + ([int]$d[0] + 1911) + $d[1] + $d[2] + ',' + $v.ToString([System.Globalization.CultureInfo]::InvariantCulture) + ']')
+                }
+            } catch { Write-Log "ETF $code $tag 解析失敗: $($_.Exception.Message)" }
+        }
+        $out.Add('"' + $code + '":[' + ($rows -join ',') + ']')
+    }
+    return '{' + ($out -join ',') + '}'
+}
+
 function Build-Market([switch]$Force) {
     if (-not $Force -and $script:MarketCache -and ((Get-Date) - $script:MarketCacheTime).TotalMinutes -lt 15) { return $script:MarketCache }
     Write-Log '組合市場資料...'
@@ -331,6 +356,9 @@ function Build-Market([switch]$Force) {
     $twse     = Ensure-Array (Get-CachedText 'TwseIndex' 'https://openapi.twse.com.tw/v1/indicesReport/MI_5MINS_HIST' 20 -Force:$Force)
     # 期交所公告之臺指選擇權風險保證金 A/B/C 值（原始/維持/結算），用於賣方保證金試算
     $optMargin = Normalize-Dataset (Get-CachedText 'IndexMargin' ($api + 'IndexFuturesAndOptionsMargining') 60 -Force:$Force) @('Contract','ClearingMargin','MaintenanceMargin','InitialMargin','Date') @('"Contract":"臺指選擇權風險保證金') { param($f) $f[0] -like '臺指選擇權風險保證金*' }
+    # 臺股期貨／小型臺指／微型臺指原始保證金（正股對沖專區用）
+    $futMargin = Normalize-Dataset (Get-CachedText 'IndexMargin' ($api + 'IndexFuturesAndOptionsMargining') 60) @('Contract','ClearingMargin','MaintenanceMargin','InitialMargin','Date') @('"InitialMargin"') { param($f) $f[0] -in @('臺股期貨', '小型臺指', '微型臺指期貨') }
+    $etf = '{}'; try { $etf = Get-EtfHistory 6 } catch { Write-Log "ETF 歷史失敗: $($_.Exception.Message)" }
     # 證交所每日收盤行情：加權指數收盤與官方漲跌（TXO 結算標的）
     $taiexDay = Filter-JsonLines (Get-CachedText 'TwseMiIndex' 'https://openapi.twse.com.tw/v1/exchangeReport/MI_INDEX' 20 -Force:$Force) @('"指數":"發行量加權股價指數"')
     if ($sd) {
@@ -355,7 +383,7 @@ function Build-Market([switch]$Force) {
         '"futCsv":' + (To-JsonString $futCsv) + ',' +
         '"deltaCsv":' + (To-JsonString $delta) + ',' +
         '"opt":' + $opt + ',"futDay":' + $futDay + ',"pcr":' + $pcr + ',"instFut":' + $instFut + ',"instOpt":' + $instOpt +
-        ',"largeFut":' + $largeFut + ',"largeOpt":' + $largeOpt + ',"twseIndex":' + $twse + ',"taiexDay":' + $taiexDay + ',"futNight":' + (To-JsonString $futNight) + ',"optMargin":' + $optMargin + ',"holidays":' + $holidays + '}'
+        ',"largeFut":' + $largeFut + ',"largeOpt":' + $largeOpt + ',"twseIndex":' + $twse + ',"taiexDay":' + $taiexDay + ',"futNight":' + (To-JsonString $futNight) + ',"optMargin":' + $optMargin + ',"futMargin":' + $futMargin + ',"etf":' + $etf + ',"holidays":' + $holidays + '}'
     $script:MarketCache = $json
     $script:MarketCacheTime = Get-Date
     Write-Log "市場資料完成 ($([math]::Round($json.Length/1024)) KB)"
