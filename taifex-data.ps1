@@ -257,7 +257,13 @@ function Get-SameDay([string[]]$KOpt, [string[]]$KFut, [string[]]$KInst) {
     # 官方 Delta（收盤後約 16:30 公布）：轉成網頁使用的「TXO,買賣權,到期月份,履約價,Delta,到期日」
     $dt = Get-WebText "delta_$tag" "https://www.taifex.com.tw/file/taifex/Dailydownload/delta/chinese/Delta_$tag.csv" '(?m)^TXO\s*,' $age -Big5
     $r.delta = (($dt -split "`r?`n") | Where-Object { $_ -match '^TXO\s*,' } | ForEach-Object { ($_.Split(',') | ForEach-Object { $_.Trim() }) -join ',' }) -join "`n"
-    # 證交所：加權指數當日收盤與漲跌、當月每日開高低收（欄位轉成 OpenAPI 格式）
+    $tw = Get-TwseDay $d $age; $r.taiexDay = $tw.taiexDay; $r.twseIndex = $tw.twseIndex
+    return $r
+}
+
+# 證交所：加權指數當日收盤與漲跌、當月每日開高低收（欄位轉成 OpenAPI 格式）；證交所約 13:35 後即公布，不必等期交所
+function Get-TwseDay([datetime]$d, [int]$age) {
+    $r = @{}; $tag = $d.ToString('yyyyMMdd')
     $roc = '{0}{1}' -f ($d.Year - 1911), $d.ToString('MMdd')
     try {
         $mi = (Get-WebText "twsemi_$tag" "https://www.twse.com.tw/exchangeReport/MI_INDEX?response=json&date=$tag&type=IND" '發行量加權股價指數' $age) | ConvertFrom-Json
@@ -365,6 +371,11 @@ function Build-Market([switch]$Force) {
         $pcr = Pick-Newer $sd.pcr $pcr; $instFut = Pick-Newer $sd.instFut $instFut; $instOpt = Pick-Newer $sd.instOpt $instOpt
         $largeFut = Pick-Newer $sd.largeFut $largeFut; $largeOpt = Pick-Newer $sd.largeOpt $largeOpt
         $twse = Pick-Newer $sd.twseIndex $twse; $taiexDay = Pick-Newer $sd.taiexDay $taiexDay
+    }
+    # 選擇權當日資料還沒出來（收盤後～約 15:00），加權指數先用證交所今天的收盤
+    $now = Get-TwNow
+    if ($now.DayOfWeek -notin 'Saturday', 'Sunday' -and ($now.Hour * 60 + $now.Minute) -ge 815 -and (-not $sd -or $sd.date -ne $now.ToString('yyyyMMdd'))) {
+        try { $tw = Get-TwseDay $now.Date 10; $twse = Pick-Newer $tw.twseIndex $twse; $taiexDay = Pick-Newer $tw.taiexDay $taiexDay } catch { Write-Log "證交所今日指數失敗: $($_.Exception.Message)" }
     }
     # 證交所官方休市日（TXO 交易日與證交所相同），用於計算剩餘交易日
     $holTxt = Get-CachedText 'TwseHoliday' 'https://openapi.twse.com.tw/v1/holidaySchedule/holidaySchedule' 720 -Force:$Force

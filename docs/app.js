@@ -227,7 +227,7 @@
     const sup = S.sw.lo.filter(x => x.p < last).sort((a, b) => b.p - a.p).slice(0, 2);
     const basisAdj = (night ? F - night.dF : F) - bars[L].c;   // 選定契約遠期價 − 近月期貨價（夜盤調整前，兩者同為日盤收盤）
     // 保證金價外值用的標的指數價格：本機即時模式用盤中加權指數，否則用最新收盤
-    const idxPx = (live && S.live && S.live.spot) ? S.live.spot.c : (S.ch.taiex && S.ch.taiex.c) || F;
+    const idxPx = (live && S.live && S.live.spot) ? S.live.spot.c : (S.ch.taiex && S.ch.taiex.date === S.opts.dataDate && S.ch.taiex.c) || F;   // 證交所已公布今天收盤、選擇權仍是前一天時，不混用
     return { c, n, T, F, night, live, strikes, sigK, idxPx, sm, hvA, hv60A, pkA, sigA, cal, hvUse, hvCal, dist, rows, callWall, putWall, maxPain, def, target, spC, scC, spEVok: spP.evOk, scEVok: scP.evOk, ic, res, sup, basisAdj, dataDate, mkt };
   }
 
@@ -293,6 +293,7 @@
     const closes = b.slice(-40).map(x => x.c);
     const ix = lv && lv.spot ? lv.spot : tx ? { c: tx.c, chg: tx.chg, pct: tx.pct, o: tx.o, h: tx.h, l: tx.l } : null;
     const fu = lv && lv.fut ? lv.fut : { c: q.c, chg: q.chg, pct: q.chgPct, name: 'TX' + q.month };
+    const same = (lv && lv.spot) || !tx || tx.date === q.date;   // 收盤後證交所先公布、期交所還沒：指數是今天、期貨仍是前一天
     const arrow = v => v > 0 ? '▲' : v < 0 ? '▼' : '';
     const stamp = lv && lv.spot ? `<span class="qtag live">● 盤中即時 ${lv.time}</span>` : `<span class="qtag">收盤 ${(tx ? tx.date : q.date).slice(5).replace('-', '/')}</span>`;
     $('quote').innerHTML = `
@@ -301,7 +302,8 @@
         <div class="qc ${cls(ix ? ix.chg : 0)}">${ix ? `${arrow(ix.chg)} ${f0(Math.abs(ix.chg), 2)}　${sgnTxt(ix.pct, 2)}%` : ''}</div></div>
       <div class="qstats">
         <div class="kv">開<b>${ix && ix.o ? f0(ix.o, 2) : '-'}</b></div><div class="kv">高<b class="up">${ix && ix.h ? f0(ix.h, 2) : '-'}</b></div><div class="kv">低<b class="down">${ix && ix.l ? f0(ix.l, 2) : '-'}</b></div>
-        <div class="kv">台指期 ${fu.name}${lv && !lv.spot ? ' 夜盤 ' + lv.time : ''}<b class="${cls(fu.chg)}">${f0(fu.c)}</b></div><div class="kv">期貨漲跌<b class="${cls(fu.chg)}">${sgnTxt(fu.chg)}（${sgnTxt(fu.pct, 2)}%）</b></div><div class="kv">基差<b>${ix && !(lv && !lv.spot) ? sgnTxt(fu.c - ix.c) : '-'}</b></div>
+        <div class="kv">台指期 ${fu.name}${lv && !lv.spot ? ' 夜盤 ' + lv.time : ''}${!lv && !same ? ' ' + q.date.slice(5).replace('-', '/') : ''}<b class="${cls(fu.chg)}">${f0(fu.c)}</b></div><div class="kv">期貨漲跌<b class="${cls(fu.chg)}">${sgnTxt(fu.chg)}（${sgnTxt(fu.pct, 2)}%）</b></div><div class="kv">基差<b>${ix && !(lv && !lv.spot) && same ? sgnTxt(fu.c - ix.c) : '-'}</b></div>
+        ${!lv && !same ? `<div class="kv ns" style="grid-column:1/-1">加權指數已是 ${tx.date.slice(5).replace('-', '/')} 收盤；台指期與選擇權仍是 ${q.date.slice(5).replace('-', '/')} 資料，期交所約 15:00 後公布今天的收盤</div>` : ''}
         <div class="kv">期貨量<b>${f0(lv && lv.fut ? lv.fut.v : q.v)}</b></div><div class="kv">期貨未平倉<b>${f0(q.oi)}</b></div><div class="kv">期貨結算<b>${f0(q.st)}</b></div>
         ${!lv && (ns = nightSession()) ? `<div class="kv ns">夜盤 ${ns.date.slice(5).replace('-', '/')} 05:00<b class="${cls(ns.chg)}">${f0(ns.c)}（${sgnTxt(ns.chg)}、${sgnTxt(ns.pct, 2)}%）</b></div>` : ''}
       </div>
