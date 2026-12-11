@@ -132,7 +132,7 @@
     const dataDate = S.opts.dataDate || bars[L].date;
     // 盤中即時模式（本機版）：權利金改用即時委買賣中價、剩餘時間扣掉今天已過的盤中時間
     const live = liveActive(c);
-    const n = live ? liveDays(c.expiry) : Math.max(1, M.tradingDaysBetween(dataDate, c.expiry)), T = n / 252;
+    let n = live ? liveDays(c.expiry) : Math.max(1, M.tradingDaysBetween(dataDate, c.expiry)), T = n / 252;
     const strikes = live ? S.liveStr.strikes : c.strikes;
     let F = M.impliedForward(strikes); if (!(F > 0)) F = bars[L].c;
     M.fairQuotes(strikes, F);   // 買賣權平價校正（缺邊或過寬的收盤報價）
@@ -142,16 +142,17 @@
     const ns = !live && !S.nightOff && dataDate === bars[L].date ? nightSession() : null;
     if (ns && Math.abs(ns.c - bars[L].c) >= 1) {
       const dF = ns.c - bars[L].c, iv = k => { const v = sm.at(k); return v > 0 ? v : sm.atm; };
+      const n2 = ns.idx ? Math.max(1, n - 1) : n, T2 = n2 / 252;   // 依今天加權收盤估價時，已經過了一整個交易日（時間價值也要扣）
       if (iv(F) > 0) {
         for (const s of strikes) for (const isCall of [true, false]) {
           const o = isCall ? s.C : s.P; if (!o) continue;
           const v = iv(s.k); if (!(v > 0)) continue;
-          const sh = M.black(F + dF, s.k, T, v, isCall) - M.black(F, s.k, T, v, isCall);
+          const sh = M.black(F + dF, s.k, T2, v, isCall) - M.black(F, s.k, T, v, isCall);
           if (o.fair > 0) o.fair = Math.max(0.1, o.fair + sh);
           if (o.eb >= 0 && o.ea > 0) { o.eb = Math.max(0, o.eb + sh); o.ea = Math.max(o.eb + 0.1, o.ea + sh); }
           o.nsh = sh; o.delta = NaN;   // 官方 Delta 是收盤時的，夜盤大漲跌後改用模型 Delta
         }
-        night = { ...ns, dF, F0: F }; F += dF;
+        night = { ...ns, dF, F0: F }; F += dF; n = n2; T = T2;
       }
     }
     const hvA = ind.hv20[L] * Math.sqrt(252), hv60A = ind.hvAt(L, 60) * Math.sqrt(252), pkA = ind.parkVol(L, 20) * Math.sqrt(252);
@@ -305,7 +306,7 @@
         <div class="kv">台指期 ${fu.name}${lv && !lv.spot ? ' 夜盤 ' + lv.time : ''}${!lv && !same ? ' ' + q.date.slice(5).replace('-', '/') : ''}<b class="${cls(fu.chg)}">${f0(fu.c)}</b></div><div class="kv">期貨漲跌<b class="${cls(fu.chg)}">${sgnTxt(fu.chg)}（${sgnTxt(fu.pct, 2)}%）</b></div><div class="kv">基差<b>${ix && !(lv && !lv.spot) && same ? sgnTxt(fu.c - ix.c) : '-'}</b></div>
         ${!lv && !same ? `<div class="kv ns" style="grid-column:1/-1">加權指數已是 ${tx.date.slice(5).replace('-', '/')} 收盤；台指期與選擇權仍是 ${q.date.slice(5).replace('-', '/')} 資料，期交所約 15:00 後公布今天的收盤</div>` : ''}
         <div class="kv">期貨量<b>${f0(lv && lv.fut ? lv.fut.v : q.v)}</b></div><div class="kv">期貨未平倉<b>${f0(q.oi)}</b></div><div class="kv">期貨結算<b>${f0(q.st)}</b></div>
-        ${!lv && (ns = nightSession()) ? `<div class="kv ns">夜盤 ${ns.date.slice(5).replace('-', '/')} 05:00<b class="${cls(ns.chg)}">${f0(ns.c)}（${sgnTxt(ns.chg)}、${sgnTxt(ns.pct, 2)}%）</b></div>` : ''}
+        ${!lv && (ns = nightSession()) && !ns.idx ? `<div class="kv ns">夜盤 ${ns.date.slice(5).replace('-', '/')} 05:00<b class="${cls(ns.chg)}">${f0(ns.c)}（${sgnTxt(ns.chg)}、${sgnTxt(ns.pct, 2)}%）</b></div>` : ''}
       </div>
       <div>${Charts.sparkline(closes, q.c >= closes[0])}<div class="muted" style="text-align:right">近月期 40 日</div></div>
       <div class="qnote">${lv ? (lv.spot ? '' : '夜盤沒有加權指數現貨，主數字為最近收盤；台指期為夜盤即時。') + '即時報價來自期交所行情資訊網（本機版個人使用）。勝率是否即時以上方狀態列為準；技術面與籌碼為收盤資料。' : '收盤資料（證交所、期交所每日官方收盤），網站於收盤後當天約 16:45～21:00 更新（GitHub 排程可能延遲），隔天早上再補抓一次；非盤中即時。電腦本機版（start.bat）才有盤中即時報價。'}</div>`;
@@ -319,7 +320,7 @@
   // 以「現在」起算，還有幾個交易日（到期日當天為 0）；與計算用天數（自資料日收盤起算）分開
   const daysLeft = exp => { const t = twNow(), d = M.fmtDate(t); return M.tradingDaysBetween(d, exp) + (d < exp && M.isTradingDay(t) && twMin() < 825 ? 1 : 0); };   // 今天日盤收盤前，今天也算一天
   const leftTxt = exp => daysLeft(exp) === 0 ? '今天到期' : `現在剩 ${daysLeft(exp)} 個交易日`;
-  const remTxt = R => R.live ? `距結算 ${nTxt(R.n)} 個交易日` : `以 ${R.dataDate.slice(5).replace('-', '/')} 收盤計算（當時剩 ${nTxt(R.n)} 個交易日），${leftTxt(R.c.expiry)}`;
+  const remTxt = R => R.night && R.night.idx ? `以 ${R.night.date.slice(5).replace('-', '/')} 加權指數收盤估算（剩 ${nTxt(R.n)} 個交易日）` : R.live ? `距結算 ${nTxt(R.n)} 個交易日` : `以 ${R.dataDate.slice(5).replace('-', '/')} 收盤計算（當時剩 ${nTxt(R.n)} 個交易日），${leftTxt(R.c.expiry)}`;
   // 頁面開著跨過結算時間或換日時，自動移除已結算契約並更新剩餘天數
   function pruneSettled() {
     if (!S.opts || !S.opts.all) return;
@@ -421,8 +422,9 @@
     else if (S.source === '即時' && S.liveMode && S.liveStr && !S.liveStr.ok) el.innerHTML = '此契約目前即時報價不足，暫以收盤資料計算';
     else if (S.source === '即時' && S.liveMode && S.liveErr) el.innerHTML = `⚠ 即時報價無法使用（${S.liveErr}），改用收盤資料。${R ? remTxt(R) : ''}`;
     else el.innerHTML = R ? `勝率${remTxt(R)}` : '';
-    if (R && !R.live && R.night) el.innerHTML = `<div class="nightadj">🌙 <b>已依夜盤調整</b>：${R.night.date.slice(5).replace('-', '/')} 05:00 台指期 ${f0(R.night.c)}，比日盤收盤${R.night.dF >= 0 ? '漲' : '跌'} <b class="${cls(R.night.dF)}">${f0(Math.abs(R.night.dF))} 點</b>。權利金、勝率已用各履約價收盤隱含波動率重新估價到夜盤價位（開盤實際報價仍可能不同，波動率也可能變）。<button class="link" id="nightOff">改看收盤原價</button></div><div>` + el.innerHTML + '</div>';
-    else if (R && !R.live && S.nightOff && nightSession()) el.innerHTML = `<div>顯示日盤收盤原價（未依夜盤調整）。<button class="link" id="nightOn">依夜盤調整</button></div><div>` + el.innerHTML + '</div>';
+    if (R && !R.live && R.night && R.night.idx) el.innerHTML = `<div class="nightadj">📉 <b>已依今天收盤估價</b>：${R.night.date.slice(5).replace('-', '/')} 加權指數收盤${R.night.dF >= 0 ? '漲' : '跌'} <b class="${cls(R.night.dF)}">${f0(Math.abs(R.night.dF))} 點</b>，台指期估約 ${f0(R.night.c)}（以前一日基差推算）。期交所還沒公布今天的選擇權收盤，權利金與勝率先用各履約價隱含波動率重新估價、並扣掉一天時間價值；公布後（約 15:00～16:45）自動改用實際收盤。<button class="link" id="nightOff">改看 ${S.opts.dataDate.slice(5).replace('-', '/')} 收盤原價</button></div><div>` + el.innerHTML + '</div>';
+    else if (R && !R.live && R.night) el.innerHTML = `<div class="nightadj">🌙 <b>已依夜盤調整</b>：${R.night.date.slice(5).replace('-', '/')} 05:00 台指期 ${f0(R.night.c)}，比日盤收盤${R.night.dF >= 0 ? '漲' : '跌'} <b class="${cls(R.night.dF)}">${f0(Math.abs(R.night.dF))} 點</b>。權利金、勝率已用各履約價收盤隱含波動率重新估價到夜盤價位（開盤實際報價仍可能不同，波動率也可能變）。<button class="link" id="nightOff">改看收盤原價</button></div><div>` + el.innerHTML + '</div>';
+    else if (R && !R.live && S.nightOff && nightSession()) el.innerHTML = `<div>顯示 ${S.opts.dataDate.slice(5).replace('-', '/')} 日盤收盤原價（未調整）。<button class="link" id="nightOn">${nightSession().idx ? '依今天收盤估價' : '依夜盤調整'}</button></div><div>` + el.innerHTML + '</div>';
   }
   document.addEventListener('click', e => { const t = e.target.closest && e.target.closest('#nightOff, #nightOn'); if (!t) return; S.nightOff = t.id === 'nightOff'; S.R = null; render(); });
   // 期交所公布的最新「盤後（夜盤）」結果：晚於最近一般時段的近月台指期
@@ -437,7 +439,11 @@
     }
     const td = M.fmtDate(twNow());   // 夜盤結果只在該日日盤收盤前有意義
     const ok = cand.filter(x => x.date > q.date && x.c > 0 && (x.date > td || (x.date === td && twMin() < 825))).sort((a, b) => b.date.localeCompare(a.date));
-    return ok[0] || null;
+    if (ok[0]) return ok[0];
+    // 證交所已公布今天收盤、期交所還沒：以加權指數今天的漲跌點數＋前一日基差推估台指期（期交所公布後自動改用實際資料）
+    const tx = S.ch.taiex;
+    if (tx && tx.date > q.date && M.tradingDaysBetween(q.date, tx.date) === 1 && isFinite(tx.chg)) return { date: tx.date, c: Math.round(q.c + tx.chg), chg: tx.chg, pct: tx.pct, idx: true };
+    return null;
   }
 
   // 加權指數參考值：證交所收盤（與期貨同日時）；否則以近月期貨扣除選定契約基差近似
@@ -606,7 +612,7 @@
         </div>
         <p class="btplain">要保護 ${pct(ratio, 0)} 的部位，相當於要對沖 <b>${wan(E)} 元</b>的台指曝險，大約是 <b>${(E / (Ff * 50)).toFixed(1)} 口小台</b>或 <b>${(E / (F * 50)).toFixed(1)} 口台指選擇權</b>。${HDG.sym === '00631L' ? '<br>⚠ 正2 每天重新調整成 2 倍，波動大時長期報酬會偏離「台指的 2 倍」，避險口數要定期依最新市值重算。' : ''}</p>
       </div>
-      <div class="card"><div class="card-h"><h2>四種保護方式</h2><span class="muted">${exp} 到期・剩 ${nTxt(days)} 個交易日${R.night ? '・已依夜盤調整' : ''}</span></div>
+      <div class="card"><div class="card-h"><h2>四種保護方式</h2><span class="muted">${exp} 到期・剩 ${nTxt(days)} 個交易日${R.night ? (R.night.idx ? '・已依今天收盤估價' : '・已依夜盤調整') : ''}</span></div>
         <p class="btplain">${why}${short ? `<br>⚠ 這個到期日只剩 ${nTxt(days)} 個交易日，保護很快就到期；長期持股建議在上方改選<b>月選</b>（量較大），每月滾動。` : ''}</p>
         <div class="hdgms">${cards}</div>
       </div>
@@ -623,7 +629,7 @@
   function renderLotto() {
     const el = $('lottoOut'), R = S.R; if (!el || !R) return;
     const down = lottoX < 0, t = down ? 'P' : 'C', St = R.F * (1 + lottoX), COSTP = 1;
-    $('lottoSub').textContent = `${R.c.expiry.slice(5).replace('-', '/')} 到期・${R.night ? '已依夜盤調整' : pxWhen(R)}`;
+    $('lottoSub').textContent = `${R.c.expiry.slice(5).replace('-', '/')} 到期・${R.night ? (R.night.idx ? '已依今天收盤估價' : '已依夜盤調整') : pxWhen(R)}`;
     // 候選：價外、買價 ≥ 1 點、|Delta| ≤ 0.35、在情境價附近（買得到的價格用委賣價）
     const cands = R.rows.filter(r => r.s[t] && (down ? r.k < R.F : r.k > R.F)).map(r => {
       const o = r.s[t], px = down ? r.pb : r.cb, d = Math.abs(o.delta), intr = down ? Math.max(r.k - St, 0) : Math.max(St - r.k, 0);
