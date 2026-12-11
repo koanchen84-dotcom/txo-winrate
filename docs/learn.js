@@ -155,6 +155,23 @@
     return svg(W, H, s, '正股對沖四種方式損益比較');
   }
   const hedgeLesson = hedgeChart() + `<p class="muted">灰色虛線是只抱股票：跌多少賠多少。紅線買 Put 在跌破履約價（−5%）後就不再多賠；黃線 Put 價差只保護 −5%～−11% 這一段；藍線領口用「放棄 +3.5% 以上的漲幅」換到幾乎免費的保護；紫線放空期貨則漲跌都被鎖成一條水平線。</p>
+    <div class="hsim" id="hsimBox"><h4>🎛️ 動手玩：0050 避險模擬器</h4>
+    <p>為什麼有時候「避險後」反而比「不避險」賠更多？拖拉滑桿看看。範例：0050 每股 86 元、台指 37,000 點，假設 0050 漲跌＝台指漲跌，剛好避險 100%（實際下單口數要取整數）。</p>
+    <div class="seg sm" id="hsMeth"><button data-h="put" class="on">買 Put</button><button data-h="spr">Put 價差</button><button data-h="col">領口</button><button data-h="fut">放空期貨</button></div>
+    <div class="lctl">
+      <label>持有 0050 <b id="hsZv"></b><input type="range" id="hsZ" min="1" max="100" step="1" value="20"></label>
+      <label>到期時台指漲跌 <b id="hsMv"></b><input type="range" id="hsM" min="-30" max="20" step="1" value="-10"></label>
+      <label>保護從跌幾 % 開始 <b id="hsKv"></b><input type="range" id="hsK" min="0" max="15" step="1" value="10"></label>
+      <label>剩餘交易日 <b id="hsNv"></b><input type="range" id="hsN" min="5" max="120" step="5" value="60"></label>
+      <label>隱含波動率 <b id="hsVv"></b><input type="range" id="hsV" min="10" max="40" step="1" value="22"></label></div>
+    <div id="hsChart"></div><div class="bstats lx" id="hsOut"></div><p class="hsverdict" id="hsMsg"></p></div>
+    <h4>為什麼避險後有時反而賠更多？</h4><ul>
+      <li><b>保險費是一定會付的錢</b>：不管跌不跌，買 Put 那一刻就付出去了；沒出事，這筆錢就沒了，跟車險一樣。</li>
+      <li><b>「保護從跌幾 % 開始」就是自負額</b>：Put 履約價設在 −10%，代表跌 10% 以內 Put 到期一毛都不賠你，這段跌幅要自己吞。</li>
+      <li><b>要跌超過「自負額＋保險費」才划算</b>：例如自負額 10%、保險費 3%，台指要跌超過約 13%，避險後才會比不避險少賠；只跌 10% 時，反而多賠了 3% 的保險費。</li>
+      <li><b>到期越遠、波動率越高，保險費越貴</b>：剩 119 個交易日的 Put，保險費可能是部位的 5～7%；自負額設越深越便宜，但要跌更多才賠。</li>
+      <li><b>到期前的情況不同</b>：表上是放到到期的結果。如果很快就大跌，Put 還有時間價值，提早賣掉往往比到期好；如果一直沒跌，保險費會慢慢流失。</li></ul>
+    <p>想讓「小跌也有保護」：把保護開始點設淺一點（例如 −3%～−5%），保險費會變貴；想便宜：用 Put 價差或領口，但要接受保護有上限或放棄大漲。</p>
     <h4>第一步：把持股換算成「台指曝險」</h4>
     <p>股票和台指漲跌不會一模一樣，所以先算 <b>β（敏感度）</b>：台指漲 1%，你的 ETF 平均漲幾 %。0050 的 β 約 1，0050 正2（00631L）約 2。</p>
     <p class="lformula">台指曝險 ＝ 持股市值 × β × 想保護的比例<br>需要的口數 ＝ 台指曝險 ÷（台指點數 × 每點金額）</p>
@@ -170,6 +187,7 @@
       <li><b>長期持股選月選</b>：週選便宜但幾天就到期，要一直滾；月選量大、價差小，每月結算前幾天換到下個月。</li>
       <li><b>市值變了要重算口數</b>：大漲大跌後曝險改變，尤其正2 每天重新調整成 2 倍，波動大時長期會偏離「台指的 2 倍」。</li>
       <li><b>賣出的腳要留保證金</b>：領口的 Call、價差的賣出 Put、放空期貨都需要保證金，急漲急跌時可能被追繳。</li>
+      <li><b>放空期貨要放多少錢</b>：下單至少要有<b>原始保證金</b>；台指上漲、期貨帳戶權益掉到<b>維持保證金</b>以下就會被追繳。股票漲的錢在證券戶，不會自動補過來，所以建議期貨戶放「維持保證金＋台指漲 10% 的虧損」，保守一點放到可撐漲 20%。例：放空 1 口小台、台指 37,000，漲 10% 虧 18.5 萬，維持保證金約 13.5 萬，建議放約 32 萬。</li>
       <li><b>避險不是賺錢工具</b>：股票沒跌時保險費就是成本，像車險一樣。目標是讓大跌時睡得著、不用被迫賣在低點。</li>
       <li><b>還有沒算到的</b>：ETF 與台指的追蹤誤差、期貨正逆價差、配息、轉倉成本、手續費與稅。</li></ul>
     <p>網站「<b>正股對沖</b>」頁會依你填的股數，用今天的真實報價算出每種方式要買賣哪個履約價、幾口、花多少錢，以及到期時跌 20%～漲 10% 的結果。</p>`;
@@ -196,4 +214,52 @@
   ['xF', 'xV', 'xN'].forEach(i => $(i).addEventListener('input', draw));
   $('xType').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; type = b.dataset.x; $('xType').querySelectorAll('button').forEach(q => q.classList.toggle('on', q === b)); draw(); });
   draw();
+
+  // ---------- 0050 避險模擬器 ----------
+  (() => {
+    if (!$('hsZ')) return;
+    let meth = 'put';
+    const F = 37000, PX = 86, name = { put: '買 Put', spr: 'Put 價差', col: '領口', fut: '放空期貨' };
+    function hs() {
+      const z = +$('hsZ').value, m = +$('hsM').value / 100, k = +$('hsK').value / 100, n = +$('hsN').value, v = +$('hsV').value / 100, t = n / 252;
+      $('hsZv').textContent = z + ' 張'; $('hsMv').textContent = (m > 0 ? '+' : '') + Math.round(m * 100) + '%'; $('hsKv').textContent = '−' + Math.round(k * 100) + '%'; $('hsNv').textContent = n + ' 天'; $('hsVv').textContent = Math.round(v * 100) + '%';
+      const V = z * 1000 * PX, u = V / F, K = Math.round(F * (1 - k) / 100) * 100, K2 = K - Math.round(F * 0.06 / 100) * 100;
+      const P = M.black(F, K, t, v, false), P2 = M.black(F, K2, t, v, false);
+      let Kc = Math.round(F / 100) * 100 + 100; while (M.black(F, Kc, t, v, true) > P && Kc < F * 1.6) Kc += 100;
+      const Cc = M.black(F, Kc, t, v, true);
+      const cost = { put: P, spr: P - P2, col: P - Cc, fut: 0 }[meth] * u;
+      const gross = mm => { const St = F * (1 + mm); return u * ({ put: Math.max(K - St, 0), spr: Math.max(K - St, 0) - Math.max(K2 - St, 0), col: Math.max(K - St, 0) - Math.max(St - Kc, 0), fut: F - St }[meth]); };
+      const hedge = mm => gross(mm) - cost, stock = mm => V * mm;
+      let be = NaN; if (meth !== 'fut') { if (hedge(0) > 0) be = 0; else for (let x = 0; x >= -0.6; x -= 0.0005) if (hedge(x) > 0) { be = -x; break; } }
+      // 圖
+      const W = 480, H = 300, X0 = 20, X1 = 466, lo = -0.3, hi = 0.2, X = x => X0 + (x - lo) / (hi - lo) * (X1 - X0), ms = Array.from({ length: 101 }, (_, i) => lo + (hi - lo) * i / 100);
+      const a = ms.map(stock), b = ms.map(x => stock(x) + hedge(x)), mx = Math.max(...a.map(Math.abs), ...b.map(Math.abs)) * 1.1, Y = y => 125 - y / mx * 100;
+      let g = '';
+      for (let i = 0; i < 100; i++) { const better = b[i] + b[i + 1] > a[i] + a[i + 1]; g += `<polygon points="${X(ms[i])},${Y(a[i])} ${X(ms[i + 1])},${Y(a[i + 1])} ${X(ms[i + 1])},${Y(b[i + 1])} ${X(ms[i])},${Y(b[i])}" fill="${better ? C.up : C.dn}" opacity=".22"/>`; }
+      g += L(X0, Y(0), X1, Y(0), C.tx) + [-0.3, -0.2, -0.1, 0, 0.1, 0.2].map(x => T(Math.min(452, Math.max(30, X(x))), 250, (x > 0 ? '+' : '') + Math.round(x * 100) + '%', C.tx, 'middle', 15)).join('');
+      g += path(ms.map((x, i) => [X(x), Y(a[i])]), C.tx, 2) + path(ms.map((x, i) => [X(x), Y(b[i])]), C.ac, 3);
+      if (meth !== 'fut') g += L(X(-k), 30, X(-k), 232, C.ln, 1, '3 3') + T(X(-k) + 4, 228, '保護開始', C.tx, 'start', 13);
+      if (isFinite(be) && be > 0 && be < 0.3) g += L(X(-be), 26, X(-be), 232, C.go, 1.8, '5 3') + T(Math.max(70, X(-be)), 20, '划算點 −' + (be * 100).toFixed(1) + '%', C.go, 'middle', 15, 700);
+      g += L(X(m), 18, X(m), 232, C.wh, 1) + `<circle cx="${X(m)}" cy="${Y(stock(m))}" r="5" fill="${C.tx}"/><circle cx="${X(m)}" cy="${Y(stock(m) + hedge(m))}" r="6" fill="${C.ac}"/>`;
+      g += T(X0, 276, '灰線：不避險　橘線：' + name[meth] + '後', C.tx, 'start', 14) + T(X0, 296, '紅底：避險比較好　綠底：避險多付的錢', C.tx, 'start', 14);
+      $('hsChart').innerHTML = svg(W, H, g, '0050 避險模擬器損益圖');
+      const w = x => (x > 0 ? '+' : x < 0 ? '−' : '') + (Math.abs(x) >= 1e4 ? (Math.abs(x) / 1e4).toFixed(1) + '萬' : f0(Math.abs(x)));
+      const c = x => x > 0 ? 'up' : x < 0 ? 'down' : '', st = (t1, v1, d1, cl) => `<div class="bst"><div class="t">${t1}</div><div class="v ${cl}">${v1}</div><div class="d">${d1}</div></div>`;
+      const s0 = stock(m), gr = gross(m), tot = s0 + gr - cost, diff = tot - s0;
+      $('hsOut').innerHTML = st('① 股票本身', w(s0) + ' 元', `市值 ${w(V).replace('+', '')} 元 × ${(m * 100).toFixed(0)}%`, c(s0))
+        + st(meth === 'fut' ? '② 期貨賺賠' : '② 選擇權到期價值', w(gr) + ' 元', meth === 'fut' ? '空單：跌賺漲賠' : (gr === 0 ? '沒跌破履約價，<b>理賠 0</b>' : `履約價 ${f0(K)}`), c(gr))
+        + st('③ 保險費（淨）', meth === 'fut' ? '0 元' : w(-cost) + ' 元', meth === 'fut' ? '期貨沒有保險費' : cost < 0 ? '倒收權利金' : `部位的 ${(cost / V * 100).toFixed(2)}%`, c(-cost))
+        + st('避險後合計', w(tot) + ' 元', `不避險 ${w(s0)} 元`, c(tot));
+      let msg;
+      if (meth === 'fut') msg = `放空期貨把漲跌都鎖住：這次${m < 0 ? '跌' : '漲'} ${Math.abs(Math.round(m * 100))}%，股票${m < 0 ? '賠' : '賺'}的錢被期貨${m < 0 ? '賺' : '賠'}回來，合計接近 0。代價是<b>上漲也賺不到</b>。`;
+      else if (meth === 'col' && m > Kc / F - 1) msg = `這次台指漲 ${Math.round(m * 100)}%，超過賣出的 Call 履約價 ${f0(Kc)}（+${((Kc / F - 1) * 100).toFixed(1)}%），以上的漲幅被 Call 吃掉，所以比不避險<b class="down">少賺 ${w(-diff).replace('+', '')} 元</b>——領口就是用「放棄大漲」換便宜的保護。`;
+      else if (diff < -1) msg = `這次台指${m < 0 ? '跌' : m > 0 ? '漲' : '持平'} ${Math.abs(Math.round(m * 100))}%，${!isFinite(be) ? '這個組合的保險費比最多能理賠的還多' : `沒有跌超過<b>划算點 −${(be * 100).toFixed(1)}%</b>（保護開始 −${Math.round(k * 100)}% ＋ 保險費約 ${(cost / V * 100).toFixed(1)}%）`}，所以避險後<b class="down">反而多賠 ${w(-diff).replace('+', '')} 元</b>——這就是保險費，像車險沒出險一樣是成本，不是虧錯。`;
+      else if (diff > 1) msg = `這次台指跌 ${Math.abs(Math.round(m * 100))}%，超過了划算點 −${(be * 100).toFixed(1)}%，避險<b class="up">幫你少賠 ${w(diff).replace('+', '')} 元</b>。${meth === 'spr' && m < (K2 / F - 1) ? '但已跌破賣出的 Put，再跌就不會多賠你了（價差保護有上限）。' : ''}`;
+      else msg = '避險後和不避險差不多。';
+      $('hsMsg').innerHTML = msg;
+    }
+    ['hsZ', 'hsM', 'hsK', 'hsN', 'hsV'].forEach(i => $(i).addEventListener('input', hs));
+    $('hsMeth').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; meth = b.dataset.h; $('hsMeth').querySelectorAll('button').forEach(q => q.classList.toggle('on', q === b)); hs(); });
+    hs();
+  })();
 })();
