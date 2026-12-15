@@ -12,7 +12,7 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon.svg">
 <title>台指選擇權 履約價勝率分析</title>
-<link rel="stylesheet" href="style.css?v=58">
+<link rel="stylesheet" href="style.css?v=60">
 </head>
 <body>
 <header class="appbar">
@@ -31,7 +31,7 @@
 <div id="liveBar" class="livebar"></div>
 
 <nav class="tabs" id="tabs">
-  <button data-tab="ov" class="on">總覽</button><button data-tab="chain">T字報價</button><button data-tab="strat">策略</button><button data-tab="tech">技術</button><button data-tab="chip">籌碼</button><button data-tab="hedge">正股對沖</button><button data-tab="learn">科普</button>
+  <button data-tab="ov" class="on">總覽</button><button data-tab="chain">T字報價</button><button data-tab="strat">策略</button><button data-tab="tech">技術</button><button data-tab="chip">籌碼</button><button data-tab="hedge">對沖・轉倉</button><button data-tab="learn">科普</button>
 </nav>
 
 <main>
@@ -179,6 +179,8 @@
 
   <!-- 科普 -->
   <div class="pane" data-pane="hedge">
+    <div class="seg hzseg" id="hzSeg"><button data-z="hdg" class="on">🛡️ 正股對沖</button><button data-z="roll">🔁 選擇權轉倉</button></div>
+    <div id="hdgZone">
     <div class="card">
       <div class="card-h"><h2>🛡️ 正股對沖專區</h2><span class="muted" id="hdgSub"></span></div>
       <p class="note" style="padding:0;margin:0 0 10px">持有 <b>0050</b> 或 <b>0050 正二（00631L）</b>，擔心大盤下跌又不想賣股？填入持股，系統會換算成台指曝險，比較用期貨、買 Put、Put 價差、領口四種方式保護的成本與效果。資料只存在你自己的瀏覽器。</p>
@@ -192,6 +194,24 @@
       </div>
     </div>
     <div id="hdgOut"></div>
+    </div>
+    <div id="rollZone" hidden>
+      <div class="card" id="rollIn">
+        <div class="card-h"><h2>🔁 選擇權轉倉評估</h2><span class="muted">平掉快到期的部位、換到更遠的到期日</span></div>
+        <p class="note" style="padding:0;margin:0 0 10px">填入你手上的選擇權（一次一隻腳；價差請分開算），系統用今天的委買／委賣報價算出：平倉拿回／付出多少、新部位的<b>時間價值與內在價值</b>、轉倉淨收付、損益，以及轉到哪個到期日比較划算。資料只存在你自己的瀏覽器。<button class="link" id="rlLearn">轉倉原理與時機 ›</button></p>
+        <div class="idea-f hdgf">
+          <div class="ctl"><label for="rlCode">現有部位的到期日</label><select id="rlCode"></select></div>
+          <div class="ctl"><label>買方還是賣方</label><div class="seg sm" id="rlSide"><button data-v="s">賣方</button><button data-v="b">買方</button></div></div>
+          <div class="ctl"><label>買權／賣權</label><div class="seg sm" id="rlType"><button data-v="P">Put</button><button data-v="C">Call</button></div></div>
+          <div class="ctl"><label for="rlK">履約價</label><select id="rlK"></select></div>
+          <div class="ctl"><label for="rlQty">口數</label><input id="rlQty" type="number" inputmode="numeric" min="1" step="1"></div>
+          <div class="ctl"><label for="rlEntry">成交均價（點，選填，算損益用）</label><input id="rlEntry" type="number" inputmode="decimal" min="0" step="0.1" placeholder="例如 120"></div>
+          <div class="ctl"><label for="rlTo">要轉到的到期日</label><select id="rlTo"></select></div>
+          <div class="ctl"><label>新履約價</label><div class="seg sm" id="rlMode"><button data-v="same">同履約價</button><button data-v="dist">同距離</button><button data-v="pick">自選</button></div><select id="rlK2" style="margin-top:6px"></select></div>
+        </div>
+      </div>
+      <div id="rollOut"></div>
+    </div>
   </div>
   <div class="pane" data-pane="learn" id="learn"></div>
 </main>
@@ -203,11 +223,11 @@
 <div id="loading" class="loading"><div class="spinner"></div><p>正在讀取期交所最新資料…</p></div>
 <div id="tooltip" class="tooltip"></div>
 
-<script src="model.js?v=58"></script>
-<script src="charts.js?v=58"></script>
-<script src="review.js?v=58"></script>
-<script src="learn.js?v=58"></script>
-<script src="hist.js?v=58"></script>
-<script src="app.js?v=58"></script>
+<script src="model.js?v=60"></script>
+<script src="charts.js?v=60"></script>
+<script src="review.js?v=60"></script>
+<script src="learn.js?v=60"></script>
+<script src="hist.js?v=60"></script>
+<script src="app.js?v=60"></script>
 </body>
 </html>
