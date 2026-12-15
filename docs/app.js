@@ -95,17 +95,34 @@
     return { ...x, sh, lv: x.v >= 10000 || sh >= 0.15 ? 3 : x.v >= 1000 || sh >= 0.02 ? 2 : 1 };
   }
   const LIQ_TXT = { 3: '量大', 2: '量普通', 1: '量很少' };
+  // 推薦的到期日：近的量最大那個（主力），以及剩 15 天以上裡量最大的（想放久一點、避險用）
+  function liqPicks() {
+    const L = S.opts.list.map(c => ({ c, q: liqOf(c), n: daysLeft(c.expiry) })).filter(x => x.n >= 1);   // 今天到期的不推薦（快結算了）
+    const top = L.reduce((a, b) => b.q.v > a.q.v ? b : a, L[0]);
+    const far = L.filter(x => x.n >= 15 && x.q.lv >= 2).sort((a, b) => b.q.v - a.q.v)[0] || null;
+    const hot = L.filter(x => x.q.lv === 3).map(x => x.c.code);
+    return { top, far, hot, rec: new Set([top && top.c.code, far && far.c.code].filter(Boolean)) };
+  }
+  // 選到量少的契約時，挑天數最接近、量夠的替代
+  function liqAlt(c) {
+    const n0 = daysLeft(c.expiry), L = S.opts.list.filter(x => x.code !== c.code && daysLeft(x.expiry) >= 1).map(x => ({ c: x, q: liqOf(x), n: daysLeft(x.expiry) })).filter(x => x.q.lv >= 2);
+    return L.sort((a, b) => (b.q.lv - a.q.lv) * 0.3 + Math.abs(a.n - n0) / Math.max(5, n0) - Math.abs(b.n - n0) / Math.max(5, n0))[0] || null;
+  }
+  const liqBtn = (x, why) => x ? `<button class="liqgo" data-code="${x.c.code}">改用 ${x.c.expiry.slice(5).replace('-', '/')}（${x.c.kind}・${LIQ_TXT[x.q.lv]} ${f0(x.q.v)} 口${why ? '・' + why : ''}）</button>` : '';
   function renderLiqNote() {
     const el = $('liqNote'); if (!el || !S.opts) return; const c = S.opts.list.find(x => x.code === S.code); if (!c) { el.innerHTML = ''; return; }
     const q = liqOf(c);
     el.className = 'note liqnote' + (q.lv === 1 ? ' warn' : '');
-    el.innerHTML = q.lv === 3 ? '' : q.lv === 2 ? `這個到期日成交量普通（${f0(q.v)} 口，佔 ${pct(q.sh, 0)}），價外較遠的履約價買賣價差可能偏大，建議用限價單。` : `⚠ 這個到期日<b>成交量很少</b>（${f0(q.v)} 口，佔 ${pct(q.sh, 1)}），多半只有造市商掛單：權利金和勝率只能當參考，實際下單很可能成交不到或要讓很多價。量最大的是最近到期的 1～2 個。`;
+    const P = liqPicks(), d5 = c => c.expiry.slice(5).replace('-', '/'), alt = q.lv < 3 && !P.rec.has(c.code) ? liqAlt(c) : null;
+    const rec = `<span class="liqrec">👍 成交量好的到期日：${[P.top, P.far].filter(Boolean).filter((x, i, a) => a.findIndex(y => y.c.code === x.c.code) === i).map(x => `<b>${d5(x.c)}</b>（${x === P.top ? '最活絡' : '剩 15 天以上量最大'}，${f0(x.q.v)} 口）`).join('、')}。量少的到期日掛單少、買賣價差大，<b>成交不到或要讓價成交，等於一進場就先賠滑價</b>。</span>`;
+    el.innerHTML = (q.lv === 3 ? '' : q.lv === 2 ? `這個到期日成交量普通（${f0(q.v)} 口，佔 ${pct(q.sh, 0)}），價外較遠的履約價買賣價差可能偏大，建議用限價單。` : `⚠ 這個到期日<b>成交量很少</b>（${f0(q.v)} 口，佔 ${pct(q.sh, 1)}），多半只有造市商掛單：權利金和勝率只能當參考，實際下單很可能成交不到或要讓很多價。`) + (q.lv < 3 ? '<br>' : '') + rec + (alt ? '<br>' + liqBtn(alt, '天數最接近') : '');
   }
   function renderChips() {
     if (S.liq && S.liq.list !== S.opts.list) S.liq = null;
+    const P = liqPicks();
     $('expChips').innerHTML = S.opts.list.map(c => {
       const n = daysLeft(c.expiry), k = c.kind === '月選' ? ['m', '月'] : c.kind === '週三週選' ? ['w', '週三'] : ['f', '週五'], q = liqOf(c);
-      return `<button class="echip ${c.code === S.code ? 'on' : ''}" data-code="${c.code}" title="${LIQ_TXT[q.lv]}：成交 ${f0(q.v)} 口（${pct(q.sh, 1)}）、未平倉 ${f0(q.oi)} 口"><span class="lq3 l${q.lv}" aria-label="${LIQ_TXT[q.lv]}"><i></i><i></i><i></i></span><div class="d">${c.expiry.slice(5).replace('-', '/')}</div><div class="t"><i class="${k[0]}">${k[1]}</i>${n === 0 ? '今天' : n + ' 天'}</div></button>`;
+      return `<button class="echip ${c.code === S.code ? 'on' : ''}" data-code="${c.code}" title="${LIQ_TXT[q.lv]}：成交 ${f0(q.v)} 口（${pct(q.sh, 1)}）、未平倉 ${f0(q.oi)} 口"><span class="lq3 l${q.lv}" aria-label="${LIQ_TXT[q.lv]}"><i></i><i></i><i></i></span><div class="d">${c.expiry.slice(5).replace('-', '/')}${P.rec.has(c.code) ? '<b class="rec">推薦</b>' : ''}</div><div class="t"><i class="${k[0]}">${k[1]}</i>${n === 0 ? '今天' : n + ' 天'}</div></button>`;
     }).join('');
     const inp = $('expiryInput'), list = S.opts.list;
     inp.min = list[0].expiry; inp.max = list[list.length - 1].expiry;
@@ -113,6 +130,11 @@
     const on = $('expChips').querySelector('.on'); if (on) on.scrollIntoView({ inline: 'nearest', block: 'nearest' });
     renderLiqNote();
   }
+  document.addEventListener('click', e => {
+    const b = e.target.closest('.liqgo'); if (!b) return;
+    S.code = b.dataset.code; setNote(''); renderChips(); render(); if (S.liveMode) pollLive();
+    const on = $('expChips').querySelector('.on'); if (on) on.scrollIntoView({ inline: 'center', block: 'nearest' });
+  });
   $('expChips').addEventListener('click', e => {
     const b = e.target.closest('.echip'); if (!b) return;
     S.code = b.dataset.code; setNote(''); renderChips(); render(); if (S.liveMode) pollLive();
@@ -615,6 +637,8 @@
     ].join('');
     const sc = [-0.2, -0.1, -0.05, 0, 0.05, 0.1];
     const tbl = `<div class="table-wrap"><table class="cmp hdgtbl"><thead><tr><th>台指到期</th><th>不避險</th><th>買 Put</th><th>Put 價差</th><th>領口</th><th>期貨</th></tr></thead><tbody>${sc.map(m => { const base = etfPL(m), c = v => isFinite(v) ? `<td class="${cls(v)}">${wan(v, 1)}</td>` : '<td>—</td>'; return `<tr><td>${m > 0 ? '漲' : m < 0 ? '跌' : '持平'} ${m ? pct(Math.abs(m), 0) : ''}<small>${f0(S0 * (1 + m))}</small></td>${c(base)}${c(base + pay.put(m))}${c(base + pay.spr(m))}${c(base + pay.col(m))}${c(base + pay.fut(m))}</tr>`; }).join('')}</tbody></table></div>`;
+    const hc = S.opts.list.find(x => x.code === S.code), hq = hc ? liqOf(hc) : null, hP = liqPicks();
+    const hLiq = hq && hP.far && hP.far.c.code === S.code ? `<p class="note liqnote" style="margin:0 0 8px">👍 ${exp} 是剩 15 天以上<b>成交量最大</b>的到期日（${f0(hq.v)} 口），適合拿來避險；價外較遠的履約價仍建議掛限價單，不要直接市價。</p>` : hq && hq.lv < 3 ? `<p class="note warn liqnote" style="margin:0 0 8px">⚠ ${exp} 這個到期日成交量${hq.lv === 1 ? '<b>很少</b>' : '普通'}（${f0(hq.v)} 口）：選擇權買賣價差大，卡片上的價格是委買／委賣報價，<b>實際可能掛了沒人成交，或要讓價才成交（等於先賠滑價）</b>。避險要放久一點，建議用剩 15 天以上中<b>量最大的到期日</b>，每月滾動；期貨則幾乎沒有這個問題。<br>${hP.far && hP.far.c.code !== S.code ? liqBtn(hP.far, '避險推薦') : ''}${hP.top && hP.top.c.code !== S.code && (!hP.far || hP.top.c.code !== hP.far.c.code) ? liqBtn(hP.top, '最活絡，但很快到期') : ''}</p>` : '';
     const why = overO && nU >= 1 ? `你的部位只需要約 ${(E / (S0 * 50)).toFixed(2)} 口台指選擇權，選擇權最少 1 口會<b>過度避險</b>，所以優先推薦口數能調得很細的<b>微台期貨</b>；如果想保留上漲空間，仍可買 1 口 Put 當「超額保險」。` : ivHi ? `目前 IV 在過去一年的 ${pct(ivs.pctile, 0)} 百分位，保險費偏貴，所以優先推薦 <b>Put 價差</b>（或零成本的領口）。` : `目前 IV ${ivs ? `在過去一年的 ${pct(ivs.pctile, 0)} 百分位，` : ''}保險費不算貴，優先推薦最單純的 <b>買 Put</b>。`;
     el.innerHTML = `<div class="card"><div class="card-h"><h2>你的部位</h2><span class="muted">${def.name}</span></div>
         <div class="bstats">
@@ -626,6 +650,7 @@
         <p class="btplain">要保護 ${pct(ratio, 0)} 的部位，相當於要對沖 <b>${wan(E)} 元</b>的台指曝險，大約是 <b>${(E / (S0 * 50)).toFixed(1)} 口小台</b>或 <b>${(E / (S0 * 50)).toFixed(1)} 口台指選擇權</b>。${HDG.sym === '00631L' ? '<br>⚠ 正2 每天重新調整成 2 倍，波動大時長期報酬會偏離「台指的 2 倍」，避險口數要定期依最新市值重算。' : ''}</p>
       </div>
       <div class="card"><div class="card-h"><h2>四種保護方式</h2><span class="muted">${exp} 到期・剩 ${nTxt(days)} 個交易日${R.night ? (R.night.idx ? '・已依今天收盤估價' : '・已依夜盤調整') : ''}</span></div>
+        ${hLiq}
         <p class="btplain">${why}${short ? `<br>⚠ 這個到期日只剩 ${nTxt(days)} 個交易日，保護很快就到期；長期持股建議在上方改選<b>月選</b>（量較大），每月滾動。` : ''}</p>
         ${days >= 15 ? `<p class="note" style="padding:0">📌 卡片裡的賺賠都是<b>放到 ${exp} 到期</b>的結果。還剩 ${nTxt(days)} 個交易日：如果很快就大跌，Put 還有時間價值，提早賣掉通常比放到到期好；如果一直沒跌，保險費會一天天流失。<button class="link" id="hdgLearn2">為什麼避險後有時反而賠更多？</button></p>` : ''}<div class="hdgms">${cards}</div>
       </div>
