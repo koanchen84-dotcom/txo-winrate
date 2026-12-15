@@ -115,7 +115,7 @@
     el.className = 'note liqnote' + (q.lv === 1 ? ' warn' : '');
     const P = liqPicks(), d5 = c => c.expiry.slice(5).replace('-', '/'), alt = q.lv < 3 && !P.rec.has(c.code) ? liqAlt(c) : null;
     const rec = `<span class="liqrec">👍 成交量好的到期日：${[P.top, P.far].filter(Boolean).filter((x, i, a) => a.findIndex(y => y.c.code === x.c.code) === i).map(x => `<b>${d5(x.c)}</b>（${x === P.top ? '最活絡' : '剩 15 天以上量最大'}，${f0(x.q.v)} 口）`).join('、')}。量少的到期日掛單少、買賣價差大，<b>成交不到或要讓價成交，等於一進場就先賠滑價</b>。</span>`;
-    el.innerHTML = (q.lv === 3 ? '' : q.lv === 2 ? `這個到期日成交量普通（${f0(q.v)} 口，佔 ${pct(q.sh, 0)}），價外較遠的履約價買賣價差可能偏大，建議用限價單。` : `⚠ 這個到期日<b>成交量很少</b>（${f0(q.v)} 口，佔 ${pct(q.sh, 1)}），多半只有造市商掛單：權利金和勝率只能當參考，實際下單很可能成交不到或要讓很多價。`) + (q.lv < 3 ? '<br>' : '') + rec + (alt ? '<br>' + liqBtn(alt, '天數最接近') : '');
+    el.innerHTML = (q.lv === 3 ? '' : q.lv === 2 ? `這個到期日成交量普通（${f0(q.v)} 口，佔 ${pct(q.sh, 0)}），價外較遠的履約價買賣價差可能偏大，建議用限價單。` : `⚠ 這個到期日<b>成交量很少</b>（${f0(q.v)} 口，佔 ${pct(q.sh, 1)}），多半只有造市商掛單：權利金和勝率只能當參考，實際下單很可能成交不到或要讓很多價。`) + (q.lv < 3 ? '<br>' : '') + rec + (alt ? '<br>' + liqBtn(alt, '天數最接近') : '') + (daysLeft(c.expiry) < 1 && P.top ? `<br><span class="down">⏰ 這個契約<b>今天 13:30 結算</b>，只剩幾小時，價格跳動非常劇烈，新手不建議進場。</span>${liqBtn(P.top, '')}` : '');
   }
   function renderChips() {
     if (S.liq && S.liq.list !== S.opts.list) S.liq = null;
@@ -507,7 +507,7 @@
         <div class="bst"><div class="t">目前 IV（${Hist.ds(st.curDate).slice(5).replace('-', '/')}）</div><div class="v">${pct(st.cur, 1)}</div><div class="d">一年區間 ${pct(st.lo, 0)}～${pct(st.hi, 0)}，中位數 ${pct(st.med, 0)}</div></div>
         <div class="bst"><div class="t">IV 高於事後實際波動</div><div class="v">${isFinite(st.over) ? pct(st.over, 0) : '—'}</div><div class="d">${isFinite(st.ratio) ? `實際波動平均是 IV 的 ${st.ratio.toFixed(2)} 倍（${st.npairs} 個樣本）` : '樣本不足'}</div></div>
       </div>
-      <p class="note" style="padding:0;margin:6px 0">${tag[2]}。${isFinite(st.ratio) ? (st.ratio < 0.95 ? '過去一年 IV 多半<b>高估</b>了之後的實際波動，長期對賣方有利（但大跌時賣方會一次賠很多）。' : st.ratio > 1.05 ? '過去一年 IV 多半<b>低估</b>了之後的實際波動，賣方收的權利金不夠補償風險。' : '過去一年 IV 大致準確反映之後的實際波動。') : ''}</p>
+      <p class="note" style="padding:0;margin:6px 0">${tag[2]}。${p >= 0.7 && R.sm.atm > 0 && R.hvA > 0 && R.sm.atm < R.hvA * 0.97 ? `<b>⚠ 但 IV 仍低於最近 20 日實際波動 ${pct(R.hvA, 0)}</b>：最近行情比過去一年都劇烈，「跟過去比貴」不代表「足夠補償現在的風險」，所以上方波動率卡片會說權利金偏便宜，兩個說法同時成立。` : ''}${isFinite(st.ratio) ? (st.ratio < 0.95 ? '過去一年 IV 多半<b>高估</b>了之後的實際波動，長期對賣方有利（但大跌時賣方會一次賠很多）。' : st.ratio > 1.05 ? '過去一年 IV 多半<b>低估</b>了之後的實際波動，賣方收的權利金不夠補償風險。' : '過去一年 IV 大致準確反映之後的實際波動。') : ''}</p>
       ${lineSvg(st.ser.map(x => x.d), [{ v: st.ser.map(x => x.iv * 100), col: 'var(--accent)' }, { v: st.rv.map(x => x * 100), col: 'var(--accent2)', w: 1.5 }], { label: 'IV 與事後實際波動', fmt: v => v.toFixed(0) + '%' })}
       <div class="legend"><i class="lg" style="background:var(--accent)"></i>隱含波動率 IV <i class="lg" style="background:var(--accent2)"></i>之後實際發生的波動</div>`;
   }
@@ -703,7 +703,7 @@
   [['hdgShares', 'shares'], ['hdgCost', 'cost'], ['hdgPx', 'px']].forEach(([id, k]) => $(id).addEventListener('input', () => { hdgPos()[k] = $(id).value; hdgSave(); renderHedge(); }));
   // ---------- 選擇權轉倉評估 ----------
   const ROLL = Object.assign({ code: '', side: 's', type: 'P', k: '', qty: 1, entry: '', to: '', mode: 'same', k2: '' }, (() => { try { return JSON.parse(localStorage.getItem('rollIn')) || {}; } catch (_) { return {}; } })());
-  const rollSave = () => { try { localStorage.setItem('rollIn', JSON.stringify(ROLL)); } catch (_) { } };
+  const rollSave = () => { ROLL.touched = true; try { localStorage.setItem('rollIn', JSON.stringify(ROLL)); } catch (_) { } };
   let rollR = null;   // 本次 render 各契約的計算結果快取
   const rollGet = code => { if (!rollR || rollR.list !== S.opts.list || rollR.tag !== S.R) rollR = { list: S.opts.list, tag: S.R, m: new Map() }; if (!rollR.m.has(code)) { try { rollR.m.set(code, compute(code)); } catch (_) { rollR.m.set(code, null); } } return rollR.m.get(code); };
   // 結算標的：今天加權指數（夜盤時加上期貨漲跌）
@@ -723,7 +723,7 @@
     const list = S.opts.list.filter(c => daysLeft(c.expiry) >= 0), d5 = c => c.expiry.slice(5).replace('-', '/');
     if (!list.find(c => c.code === ROLL.code)) { const t = liqPicks().top; ROLL.code = (t ? t.c : list[0]).code; }
     const cur = list.find(c => c.code === ROLL.code), later = list.filter(c => c.expiry > cur.expiry);
-    $('rlCode').innerHTML = list.map(c => `<option value="${c.code}" ${c.code === ROLL.code ? 'selected' : ''}>${d5(c)} ${c.kind}（剩 ${daysLeft(c.expiry)} 天）</option>`).join('');
+    $('rlCode').innerHTML = list.map(c => `<option value="${c.code}" ${c.code === ROLL.code ? 'selected' : ''}>${d5(c)} ${c.kind}（${daysLeft(c.expiry) < 1 ? '今天到期' : '剩 ' + daysLeft(c.expiry) + ' 天'}）</option>`).join('');
     document.querySelectorAll('#rlSide button').forEach(b => b.classList.toggle('on', b.dataset.v === ROLL.side));
     document.querySelectorAll('#rlType button').forEach(b => b.classList.toggle('on', b.dataset.v === ROLL.type));
     document.querySelectorAll('#rlMode button').forEach(b => b.classList.toggle('on', b.dataset.v === ROLL.mode));
@@ -797,7 +797,7 @@
     if (qN.lv === 1) tips.push(`⚠ ${d5(Rt.c)} 成交量很少（${f0(qN.v)} 口），買賣價差大，實際可能成交不到或要讓價，等於先賠滑價。建議改轉到有「推薦」標記的到期日。`);
     if (qO.lv === 1) tips.push(`舊部位的 ${d5(Ro.c)} 量也很少，平倉可能要讓價，建議用限價單。`);
     if (nw.est || old.est) tips.push('部分價格是模型估算（沒有實際委買／委賣報價），實際以下單時報價為準。');
-    box.innerHTML = `
+    box.innerHTML = (ROLL.touched ? '' : '<p class="note warn liqnote" style="margin:0 0 10px">👆 下面是<b>範例部位</b>（賣出 Put），請先在上方改成你手上的選擇權，數字才是你的。</p>') + `
       <div class="hdgms">${legCard('① 現有部位（平倉）', Ro.c, old, true)}${legCard('② 轉到新部位（開倉）', Rt.c, nw, false)}</div>
       <div class="card"><div class="card-h"><h2>轉倉結果</h2><span class="muted">${legTxt(Ro.c, K)} → ${d5(Rt.c)} ${f0(K2)}</span></div>
         ${kv([['平掉舊部位', `${money(closeCash, 1)}（${side === 'b' ? '賣出拿回' : '買回付出'}）`], ['建立新部位', `${money(openCash, 1)}（${side === 'b' ? '買進付出' : '賣出收到'}）`], ['轉倉淨收付', `${money(net, 1)}　${net >= 0 ? '（淨收入）' : '（淨支出）'}`],
@@ -952,7 +952,7 @@
   function renderRiskAlert(R) {
     const el = $('riskAlert'); if (!el) return;
     const out = [], days = daysLeft(R.c.expiry), tx = S.ch.taiex, c = riskCfg();
-    out.push(days <= 2 ? `<b class="down">剩 ${days} 個交易日</b>：Gamma 風險很高，指數小動作就讓損益大幅變化，賣方宜提早平倉或減碼。` : days <= 5 ? `剩 ${days} 個交易日：時間價值流失快，但價平附近的部位對指數變動越來越敏感。` : `剩 ${days} 個交易日：可分批建倉，記得事先設好停損。`);
+    out.push(days <= 2 ? `<b class="down">${days < 1 ? '今天到期（13:30 收盤結算）' : '剩 ' + days + ' 個交易日'}</b>：Gamma 風險很高，指數小動作就讓損益大幅變化，賣方宜提早平倉或減碼。` : days <= 5 ? `剩 ${days} 個交易日：時間價值流失快，但價平附近的部位對指數變動越來越敏感。` : `剩 ${days} 個交易日：可分批建倉，記得事先設好停損。`);
     if (R.sm.atm > 0 && R.hvA > 0) out.push(R.sm.atm < R.hvA * 0.97 ? `市場 IV ${pct(R.sm.atm, 0)} 低於近 20 日實際波動 ${pct(R.hvA, 0)}：<b>權利金偏便宜</b>，賣方收到的保護較少。` : `市場 IV ${pct(R.sm.atm, 0)}、近 20 日實際波動 ${pct(R.hvA, 0)}：${R.sm.atm > R.hvA * 1.03 ? '權利金偏貴，對賣方較有利，但通常代表市場預期有事件' : '兩者接近，定價大致合理'}。`);
     const ivs = ivStatsNow(R); if (ivs) out.push(`IV 位於過去一年的 <b>${pct(ivs.pctile, 0)} 百分位</b>（${ivs.pctile >= 0.8 ? '偏高：權利金貴，但常伴隨大波動' : ivs.pctile <= 0.2 ? '偏低：權利金便宜，賣方保護少' : '中間'}）。`);
     if (tx && Math.abs(tx.pct) >= 1.5) out.push(`最近一日加權指數 ${sgnTxt(tx.pct, 2)}%，<b>波動放大</b>，隔天跳空的機率較高，建議降低口數。`);
@@ -994,7 +994,7 @@
     const vb = (name, v, col) => `<div class="vbar"><div class="h"><span>${name}</span><b>${pct(v)}</b></div><div class="t"><i style="width:${(v / vmax * 100).toFixed(1)}%;background:${col}"></i></div></div>`;
     const ivhv = R.sm.atm - R.hvA;
     $('volViz').innerHTML = vb('ATM 隱含波動率 IV', R.sm.atm, 'var(--accent)') + vb('歷史波動 HV20', R.hvA, 'var(--accent2)') + vb('歷史波動 HV60', R.hv60A, '#6b8fd6') + vb('校正後 HV', R.hvCal, '#8a7bd1') + vb('模型採用（IV 75%＋HV 25%）', R.sigA, '#d18a3b') + vb('日盤高低價波動（僅參考）', R.pkA, '#4b5263') +
-      `<div class="vtag">${!(R.sm.atm > 0) ? '無法取得隱含波動率' : ivhv > 0.03 ? '🟠 IV 高於實際波動 → <b>權利金偏貴，有利賣方</b>' : ivhv < -0.03 ? '🔵 IV 低於實際波動 → <b>權利金偏便宜，賣方需謹慎</b>' : '⚪ IV 與實際波動接近，定價合理'}</div>`;
+      `<div class="vtag">${!(R.sm.atm > 0) ? '無法取得隱含波動率' : ivhv > 0.03 ? '🟠 IV 高於最近 20 日實際波動 → <b>權利金偏貴，有利賣方</b>' : ivhv < -0.03 ? '🔵 IV 低於最近 20 日實際波動 → <b>權利金偏便宜，賣方需謹慎</b>' : '⚪ IV 與實際波動接近，定價合理'}</div>`;
     // 價位階梯：統一換算成「加權指數點位」（TXO 結算標的）。期貨波段高低點 − 當日期現貨基差；選擇權履約價本身即指數點位
     const ix = indexRef(R), c = ix.now, lv = [];
     R.res.slice().reverse().forEach((x, i) => lv.push({ t: '壓力' + (R.res.length - i), p: x.p - ix.basis, cls: 'res' }));
@@ -1121,7 +1121,7 @@
     const miss = []; if (!S.ch.foreignFut) miss.push('三大法人期貨'); if (!S.ch.foreignOpt) miss.push('三大法人選擇權'); if (!S.ch.pcr.length) miss.push('P/C 比'); if (!S.ch.largeFut) miss.push('大額交易人');
     add(miss.length ? 'warn' : 'ok', '籌碼資料齊全', miss.length ? '缺：' + miss.join('、') : '三大法人、P/C 比、大額交易人皆已取得');
     const nOk = out.filter(x => x.lv === 'ok').length;
-    $('verifyBadge').className = 'badge ' + (nOk === out.length ? 'ok' : 'warn'); $('verifyBadge').textContent = `${nOk}/${out.length} 通過`;
+    $('verifyBadge').className = 'badge ' + (nOk === out.length ? 'ok' : 'warn'); $('verifyBadge').textContent = `${out.length} 項中 ${nOk} 項通過`;
     $('verify').innerHTML = `<div class="vlist">${out.map(x => `<div class="vitem ${x.lv}"><span class="ic">${x.lv === 'ok' ? '✓' : x.lv === 'warn' ? '!' : '✕'}</span><div>${x.t}<small>${x.d}</small></div></div>`).join('')}</div>`;
   }
 
@@ -1551,7 +1551,7 @@
     if (slipBad.length) warn.push(`<b>滑價提醒</b>：${slipBad.map(x => `${f0(x.l.k)}${x.l.type}（${slipName(x.s.lv)}${isFinite(x.s.sp) ? `，價差 ${f0(x.s.sp, 1)} 點` : '，缺報價'}）`).join('、')}。建議用限價單掛在中價附近、分批成交，停損時也可能比預期多賠；可改選成交量較大的履約價。`);
     if (lot && lot.n <= 0) warn.push(`依你的設定（單筆最多賠 ${pct(c.pct, 0)}＝${f0(c.cap * c.pct)} 元），這組風險太大，連 1 組都超過，建議改用價差或更遠的履約價。`);
     if (naked) warn.push('這組有<b>沒買保護的賣出部位</b>，實際虧損可能遠超過上面的估計（跳空、夜盤、極端行情），強烈建議加買外側成價差。');
-    if (days <= 2) warn.push(`剩 ${days} 個交易日，<b>Gamma 風險很高</b>，指數小動作就會讓損益大幅變化；賣方建議提早平倉或減碼。`);
+    if (days <= 2) warn.push(`${days < 1 ? '今天到期' : '剩 ' + days + ' 個交易日'}，<b>Gamma 風險很高</b>，指數小動作就會讓損益大幅變化；賣方建議提早平倉或減碼。`);
     if (lot && isFinite(mgYuan) && mgYuan > 0 && lot.n > 0) warn.push(`做 ${lot.n} 組時保證金約 ${f0(mgYuan * lot.n)} 元，佔資金 ${pct(mgYuan * lot.n / c.cap, 0)}；行情不利時保證金會增加，跌破維持保證金會被追繳。`);
     warn.push('遇到美國 CPI、FOMC、長假前等事件，建議減碼；停損要事先設好，不要盤中臨時決定。');
     el.innerHTML = h + `<ul class="rwarn">${warn.map(w => `<li>${w}</li>`).join('')}</ul><p class="note" style="padding:0">以上為一般風控原則的試算，不是投資建議；手續費、稅與實際成交價未計入。</p>`;
@@ -1639,7 +1639,7 @@
       return `<div class="ibar"><span class="lab">${n}</span><span class="t"><i style="left:${left}%;width:${w}%;background:${v.netOI >= 0 ? 'var(--up)' : 'var(--down)'}"></i></span><span class="v ${cls(v.netOI)}">${sgnTxt(v.netOI)}</span></div>
         <div class="isub">當日增減 <span class="${cls(v.netTrade)}">${sgnTxt(v.netTrade)}</span> 口</div>`;
     }).join('');
-    if (ch.foreignOpt) { const fo = ch.foreignOpt; h += `<div class="vtag">外資選擇權淨部位：Call <b class="${cls(fo.callNetOI)}">${sgnTxt(fo.callNetOI)}</b> 口（${sgnTxt(fo.callNetVal / 1e5, 1)} 億）、Put <b class="${cls(fo.putNetOI)}">${sgnTxt(fo.putNetOI)}</b> 口（${sgnTxt(fo.putNetVal / 1e5, 1)} 億）</div>`; }
+    if (ch.foreignOpt) { const fo = ch.foreignOpt; h += `<div class="vtag">外資選擇權淨部位：Call <b class="${cls(fo.callNetOI)}">${sgnTxt(fo.callNetOI)}</b> 口（${sgnTxt(fo.callNetVal / 1e5, 1)} 億）、Put <b class="${cls(fo.putNetOI)}">${sgnTxt(fo.putNetOI)}</b> 口（${sgnTxt(fo.putNetVal / 1e5, 1)} 億）<br><small class="muted">口數＝買進減賣出的口數；億元＝權利金市值。兩者方向可能不同，例如買進很多便宜的價外 Put、同時賣出較貴的 Put。網站以金額判斷偏多偏空。</small></div>`; }
     if (ch.largeFut) h += `<div class="vtag" style="margin-top:6px">大額交易人前十大淨部位 <b class="${cls(ch.largeFut.top10Net)}">${sgnTxt(ch.largeFut.top10Net)}</b> 口（特定法人 ${sgnTxt(ch.largeFut.top10NetInst)}）</div>`;
     $('instViz').innerHTML = h || '<p class="muted">未取得法人資料</p>';
     $('pcrViz').innerHTML = Charts.pcrLine(ch.pcr);
@@ -1682,7 +1682,7 @@
       : (doi > 0 ? '價跌＋未平倉增：<b class="down">新空進場</b>' : '價跌＋未平倉減：<b>多單了結</b>');
     const ff = ch.foreignFut, fo = ch.foreignOpt, lf = ch.largeFut, pcr = ch.pcr, p0 = pcr[pcr.length - 1], p5 = pcr[Math.max(0, pcr.length - 6)];
     const ivhv = R.sm.atm - R.hvA, adj = R.basisAdj, ix = indexRef(R);
-    const volRegime = !(R.sm.atm > 0) ? '無法取得隱含波動率' : ivhv > 0.03 ? `IV 高於實際波動 ${pct(ivhv)}，<b>權利金偏貴，有利賣方收租</b>` : ivhv < -0.03 ? `IV 低於實際波動 ${pct(-ivhv)}，<b>權利金偏便宜，賣方風險報酬較差</b>` : 'IV 與實際波動接近，權利金定價合理';
+    const volRegime = !(R.sm.atm > 0) ? '無法取得隱含波動率' : ivhv > 0.03 ? `IV 比近 20 日實際波動高 ${(ivhv * 100).toFixed(1)} 個百分點，<b>權利金偏貴，有利賣方收租</b>` : ivhv < -0.03 ? `IV 比近 20 日實際波動低 ${(-ivhv * 100).toFixed(1)} 個百分點，<b>權利金偏便宜，賣方風險報酬較差</b>` : 'IV 與實際波動接近，權利金定價合理';
     const sec = (t, body) => `<div class="sec"><h3>${t}</h3>${body}</div>`;
     const summary = `<p>資料日期 <b>${R.dataDate}</b>，台指期近月（${b[L].month}）收 <b>${f0(c)}</b>，<span class="${cls(b[L].chg)}">${sgnTxt(b[L].chg)} 點（${sgnTxt(b[L].chgPct, 2)}%）</span>，全月份成交量為 20 日均量的 ${vr.toFixed(2)} 倍。七大面向技術分數 <b class="${cls(ts.score)}">${sgnTxt(ts.score * 100)}</b>，判讀「<b>${lab.t}</b>」。</p>
       <p>選定 <b>${R.c.expiry}（${R.c.kind} ${R.c.code}）</b>，買賣權平價推得遠期價 ${f0(R.F)}；${remTxt(R)}。模型估計到期中位數 <b>${f0(d.median)}</b>（較遠期 ${sgnTxt(d.median - R.F)}），1σ 區間 <b>${f0(d.quant(0.1587))}～${f0(d.quant(0.8413))}</b>，上漲機率 ${pct(d.above(R.F))}。${volRegime}。</p>`;
