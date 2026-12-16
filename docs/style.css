@@ -350,6 +350,9 @@ td.q-model,span.q-model{color:var(--muted);font-style:italic;opacity:.75}
 @media (min-width:761px){ .riskbox .idea-f{display:grid;grid-template-columns:repeat(3,1fr);gap:10px} }
 @media (max-width:760px){ .riskbox .idea-f{display:grid;grid-template-columns:1fr 1fr;gap:8px} .riskbox .idea-f .ctl:first-child{grid-column:1/-1} }
 /* 滑價風險標示 */
+.sg{display:inline-block;font-size:11px;font-weight:700;border-radius:6px;padding:1px 6px;white-space:nowrap;vertical-align:middle}
+.sg.g1{background:rgba(79,209,232,.14);color:#4fd1e8}.sg.g2{background:rgba(120,160,255,.14);color:#8fb0ff}.sg.g3{background:rgba(255,183,43,.16);color:#ffb72b}.sg.g4{background:rgba(246,70,93,.16);color:#ff6b7f}
+.sgt{font-weight:700}.sgt.g1{color:#4fd1e8}.sgt.g2{color:#8fb0ff}.sgt.g3{color:#ffb72b}.sgt.g4{color:#ff6b7f}
 .slip{display:inline-block;font-size:11px;font-weight:700;border-radius:6px;padding:1px 6px;margin-left:4px;white-space:nowrap;vertical-align:middle}
 .slip.hi{background:rgba(246,70,93,.16);color:#ff6b7f}
 .slip.md{background:rgba(255,183,43,.16);color:var(--gold,#ffb72b)}

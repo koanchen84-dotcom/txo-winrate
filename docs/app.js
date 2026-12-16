@@ -728,8 +728,8 @@
     const px = open ? (side === 'b' ? buy : sell) : (side === 'b' ? sell : buy);
     const intr = Math.max(type === 'C' ? S0 - k : k - S0, 0), tv = Math.max(mid - intr, 0), slip = Math.abs(px - mid);   // 時間價值用中價算，滑價另外列
     const otm = type === 'C' ? r.otmC : r.otmP, o = r.s[type];
-    const useBid = open ? side !== 'b' : side === 'b';   // 成交在委買價那一邊（賣出）或委賣價那一邊（買進）
-    return { r, k, px, mid, intr, tv, slip, S0, n: R.n, T: R.T, otm, vol: o.vol || 0, oi: o.oi || 0, bidSz: o.bidSz, askSz: o.askSz, sz: useBid ? o.bidSz : o.askSz, live: !!R.live, est: (type === 'C' ? r.cSrc : r.pSrc) === 'model' };
+    const useBid = open ? side !== 'b' : side === 'b', sgr = spreadGrade(sell, buy);   // 成交在委買價那一邊（賣出）或委賣價那一邊（買進）
+    return { r, k, px, mid, intr, tv, slip, S0, n: R.n, T: R.T, otm, vol: o.vol || 0, oi: o.oi || 0, bidSz: o.bidSz, askSz: o.askSz, sell, buy, sgr, sz: useBid ? o.bidSz : o.askSz, live: !!R.live, est: (type === 'C' ? r.cSrc : r.pSrc) === 'model' };
   }
   function renderRoll() {
     const box = $('rollOut'); if (!box || !S.opts) return;
@@ -783,6 +783,7 @@
       [isOld ? (side === 'b' ? '平倉賣出價' : '平倉買回價') : (side === 'b' ? '買進價（委賣）' : '賣出價（委買）'), `${f0(l.px, 1)} 點${l.est ? '（模型估算）' : ''}＝${f0(l.px * MU * N)} 元`],
       ['內在價值', `${f0(l.intr, 1)} 點${l.intr > 0 ? `（${type === 'C' ? '指數高於' : '指數低於'}履約價，價內）` : '（價外，沒有內在價值）'}`],
       ['時間價值', `${f0(l.tv, 1)} 點＝${f0(l.tv * MU * N)} 元（用買賣中價 ${f0(l.mid, 1)} 算）`],
+      ['點差', `${sgTag(l.sell, l.buy)}<br><small class="muted">${l.sgr.hint}</small>`],
       ['滑價', `${bigSlip(l) ? '<b class="down">⚠ 滑價很大</b> ' : ''}${f0(l.slip, 1)} 點＝${f0(l.slip * MU * N)} 元（${isOld ? (side === 'b' ? '賣在委買' : '買在委賣') : (side === 'b' ? '買在委賣' : '賣在委買')}，比中價${isOld === (side === 'b') ? '少拿' : '多付'}）`],
       ['掛單量', isFinite(l.sz) ? `委買 ${f0(l.bidSz)} 口／委賣 ${f0(l.askSz)} 口；你要成交的${(isOld ? side === 'b' : side !== 'b') ? '委買' : '委賣'}那邊${l.sz > 0 ? `掛 <b>${f0(l.sz)}</b> 口` : '<b class="down">⚠ 現在沒有人掛單</b>，這個價格是估的，實際要等人掛或讓價'}${l.sz > 0 && l.sz < N ? `，<b class="down">⚠ 不夠你的 ${N} 口</b>，剩下的要用更差的價格成交，滑價會更大` : ''}` : '<span class="muted">收盤資料沒有掛單口數；電腦本機版（start.bat）盤中才看得到</span>'],
       ['剩餘', `${nTxt(l.n)} 個交易日，平均每天時間價值約 ${f0(l.tv / Math.max(1, l.n), 1)} 點`],
@@ -871,7 +872,7 @@
         <div class="table-wrap"><table class="cmp hdgtbl"><thead><tr><th>結算時台指</th><th>不轉倉<br><small>${d5(Ro.c)} 結算</small></th><th>轉倉<br><small>${d5(Ro.c)} 當天帳面</small></th><th>轉倉<br><small>${d5(Rt.c)} 結算</small></th><th>差別<br><small>兩個結算比</small></th></tr></thead><tbody>${scen.map(x => `<tr><td>${x.m === 0 ? '持平' : (x.m > 0 ? '漲 ' : '跌 ') + Math.round(Math.abs(x.m) * 100) + '%'}<br><small>${f0(x.St)}</small></td><td class="${cls(x.stay)}">${wan(x.stay, 1)}</td><td class="${cls(x.day)}">${wan(x.day, 1)}</td><td class="${cls(x.roll)}">${wan(x.roll, 1)}</td><td class="${cls(x.roll - x.stay)}">${wan(x.roll - x.stay, 1)}</td></tr>`).join('')}</tbody></table></div>
         ${brk}<p class="note" style="padding:0;margin-top:6px"><b>「${d5(Ro.c)} 當天帳面」</b>是同一天比較：舊部位結算那天，如果轉倉了，新部位還沒到期、用模型估的市值（波動率不變、用買賣中價，真的平倉還要再扣滑價）。這欄和「不轉倉」才是同一天、同一個台指點位的比較；「${d5(Rt.c)} 結算」則是一路放到新到期日、台指剛好也在同一點位的結果。已扣估計稅費（期交稅 0.1%、手續費每口約 ${FEE_PER_LOT} 元，依券商而定）。不構成投資建議。</p></div>
       <div class="card"><div class="card-h"><h2>可以轉去哪？</h2><span class="muted">${legTxt(Ro.c, K)} 的轉倉候選（只列成交量普通以上的到期日），點一列套用</span></div>
-        <div class="table-wrap"><table class="cmp rlcand"><thead><tr><th>到期</th><th>履約價</th><th>${side === 's' ? '賣出價' : '買進價'}</th><th>轉倉淨收付</th><th>時間價值<br><small>每天</small></th><th>價外機率</th><th>量</th></tr></thead><tbody>${cands.map(x => `<tr data-to="${x.c.code}" data-k="${x.k}" class="${x.on ? 'on' : ''}"><td>${d5(x.c)}${P.rec.has(x.c.code) ? ' <b class="rec">推薦</b>' : ''}<br><small>${daysLeft(x.c.expiry)} 天</small></td><td>${f0(x.k)}${x.k === K ? '<br><small>同履約價</small>' : ''}</td><td>${f0(x.l.px, 1)}</td><td class="${cls(x.nc)}">${wan(x.nc, 1)}</td><td>${f0(x.l.tv, 1)}<br><small>${f0(x.tvd, 1)}</small></td><td>${pct(x.l.otm, 0)}</td><td>${LIQ_TXT[x.q.lv]}</td></tr>`).join('')}</tbody></table></div></div>`;
+        <div class="table-wrap"><table class="cmp rlcand"><thead><tr><th>到期</th><th>履約價</th><th>${side === 's' ? '賣出價' : '買進價'}</th><th>轉倉淨收付</th><th>時間價值<br><small>每天</small></th><th>價外機率</th><th>量</th></tr></thead><tbody>${cands.map(x => `<tr data-to="${x.c.code}" data-k="${x.k}" class="${x.on ? 'on' : ''}"><td>${d5(x.c)}${P.rec.has(x.c.code) ? ' <b class="rec">推薦</b>' : ''}<br><small>${daysLeft(x.c.expiry)} 天</small></td><td>${f0(x.k)}${x.k === K ? '<br><small>同履約價</small>' : ''}</td><td>${f0(x.l.px, 1)}<br><small class="sgt g${x.l.sgr.g}">點差${x.l.sgr.name}</small></td><td class="${cls(x.nc)}">${wan(x.nc, 1)}</td><td>${f0(x.l.tv, 1)}<br><small>${f0(x.tvd, 1)}</small></td><td>${pct(x.l.otm, 0)}</td><td>${LIQ_TXT[x.q.lv]}</td></tr>`).join('')}</tbody></table></div></div>`;
   }
   $('rlLearn').addEventListener('click', () => { setTab('learn'); requestAnimationFrame(() => { const el = document.getElementById('Lu'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }); });
   const rollSet = (k, v) => { ROLL[k] = v; rollSave(); renderRoll(); };
@@ -1217,8 +1218,8 @@
       const gC = M.greeks(R.F, r.k, R.T, R.sigK(r.k), true), gP = M.greeks(R.F, r.k, R.T, R.sigK(r.k), false);
       const xC = S.margin ? `<br>賣出保證金 ${f0(mC)} 元（報酬率 ${pct(r.cs * M.MULT / mC, 1)}）<br>Theta ${f0(gC.theta, 1)} 點/日・Vega ${f0(gC.vega, 1)} 點/1%IV` : '';
       const xP = S.margin ? `<br>賣出保證金 ${f0(mP)} 元（報酬率 ${pct(r.ps * M.MULT / mP, 1)}）<br>Theta ${f0(gP.theta, 1)} 點/日・Vega ${f0(gP.vega, 1)} 點/1%IV` : '';
-      const tC = `<b>${f0(r.k)} Call</b><br>權利金 ${f0(r.cp, 1)}${srcTxt(r.cSrc, C)}<br>賣出${r.cSrc === 'parity' ? '（校正委買）' : '（委買）'}${f0(r.cs, 1)}・買進${r.cSrc === 'parity' ? '（校正委賣）' : '（委賣）'}${f0(r.cb, 1)}<br>賣方損益兩平 ${f0(r.k + r.cs)}<br>到期價外機率 ${pct(r.otmC)}<br>賣方勝率 模型 ${pct(r.scW)} / 市場 ${pct(r.scM)}<br>買方勝率 模型 ${pct(r.bcW)} / 市場 ${pct(r.bcM)}<br>賣方期望值 ${sgnTxt(r.scEV, 1)} 點（${sgnTxt(r.scEV * 50)} 元）<br>未平倉 ${f0(C.oi || 0)}・成交 ${f0(C.vol || 0)}${xC}${slipTxt(C) ? '<br><span class=down>⚠ ' + slipTxt(C) + '</span>' : ''}`;
-      const tP = `<b>${f0(r.k)} Put</b><br>權利金 ${f0(r.pp, 1)}${srcTxt(r.pSrc, P)}<br>賣出${r.pSrc === 'parity' ? '（校正委買）' : '（委買）'}${f0(r.ps, 1)}・買進${r.pSrc === 'parity' ? '（校正委賣）' : '（委賣）'}${f0(r.pb, 1)}<br>賣方損益兩平 ${f0(r.k - r.ps)}<br>到期價外機率 ${pct(r.otmP)}<br>賣方勝率 模型 ${pct(r.spW)} / 市場 ${pct(r.spM)}<br>買方勝率 模型 ${pct(r.bpW)} / 市場 ${pct(r.bpM)}<br>賣方期望值 ${sgnTxt(r.spEV, 1)} 點（${sgnTxt(r.spEV * 50)} 元）<br>未平倉 ${f0(P.oi || 0)}・成交 ${f0(P.vol || 0)}${xP}${slipTxt(P) ? '<br><span class=down>⚠ ' + slipTxt(P) + '</span>' : ''}`;
+      const tC = `<b>${f0(r.k)} Call</b><br>權利金 ${f0(r.cp, 1)}${srcTxt(r.cSrc, C)}<br>賣出${r.cSrc === 'parity' ? '（校正委買）' : '（委買）'}${f0(r.cs, 1)}・買進${r.cSrc === 'parity' ? '（校正委賣）' : '（委賣）'}${f0(r.cb, 1)}<br>${sgTag(C.bid, C.ask)}<br>賣方損益兩平 ${f0(r.k + r.cs)}<br>到期價外機率 ${pct(r.otmC)}<br>賣方勝率 模型 ${pct(r.scW)} / 市場 ${pct(r.scM)}<br>買方勝率 模型 ${pct(r.bcW)} / 市場 ${pct(r.bcM)}<br>賣方期望值 ${sgnTxt(r.scEV, 1)} 點（${sgnTxt(r.scEV * 50)} 元）<br>未平倉 ${f0(C.oi || 0)}・成交 ${f0(C.vol || 0)}${xC}${slipTxt(C) ? '<br><span class=down>⚠ ' + slipTxt(C) + '</span>' : ''}`;
+      const tP = `<b>${f0(r.k)} Put</b><br>權利金 ${f0(r.pp, 1)}${srcTxt(r.pSrc, P)}<br>賣出${r.pSrc === 'parity' ? '（校正委買）' : '（委買）'}${f0(r.ps, 1)}・買進${r.pSrc === 'parity' ? '（校正委賣）' : '（委賣）'}${f0(r.pb, 1)}<br>${sgTag(P.bid, P.ask)}<br>賣方損益兩平 ${f0(r.k - r.ps)}<br>到期價外機率 ${pct(r.otmP)}<br>賣方勝率 模型 ${pct(r.spW)} / 市場 ${pct(r.spM)}<br>買方勝率 模型 ${pct(r.bpW)} / 市場 ${pct(r.bpM)}<br>賣方期望值 ${sgnTxt(r.spEV, 1)} 點（${sgnTxt(r.spEV * 50)} 元）<br>未平倉 ${f0(P.oi || 0)}・成交 ${f0(P.vol || 0)}${xP}${slipTxt(P) ? '<br><span class=down>⚠ ' + slipTxt(P) + '</span>' : ''}`;
       const itmC = r.k < R.F ? 'itm' : '', itmP = r.k > R.F ? 'itm' : '';
       const dTxt = (o) => isFinite(o.delta) ? o.delta.toFixed(3) + (o.dEst ? '*' : '') : '-';
       return `<tr class="${r === atmK ? 'atm' : ''}">
@@ -1237,17 +1238,26 @@
   // ---------- 各到期日最佳風險調整報酬（Sharpe / Sortino）----------
   // 以技術模型的到期分布計算每個候選組合到期損益的期望值、標準差與下檔標準差（目標 0）。
   // Sharpe = 期望值 ÷ 標準差；Sortino = 期望值 ÷ 下檔標準差。都是「單筆持有到期」的比率，不年化。
-  // 滑價風險：依收盤委買委賣價差與成交量分級。hi＝高、md＝中、lo＝正常
-  // 價差相對中價 ≥20%（且至少 3 點）或 ≥30 點 → 高；≥10%（且至少 2 點）、≥15 點或當日成交 < 10 口 → 中
+  // 點差（委賣 − 委買）合理範圍：依點差佔中價的比例分四級；點差在 2 個跳動單位內一律算很好（低價選擇權 % 會被放大）
+  // TXO 跳動單位：權利金 <10 點 0.1、10～50 點 0.5、50～500 點 1、500 點以上 5
+  const tickOf = p => p < 10 ? 0.1 : p < 50 ? 0.5 : p < 500 ? 1 : 5;
+  const SG_NAME = ['', '很好', '可接受', '勉強', '不建議'], SG_HINT = ['', '可以直接成交', '掛中價等一下通常會成交', '一定要掛中價慢慢等，不要直接吃對方的價格', '換別的履約價或到期日'];
+  function spreadGrade(bid, ask) {
+    if (!(bid > 0 && ask > 0 && ask >= bid)) return { g: 4, sp: NaN, rel: NaN, name: '缺報價', hint: '缺委買或委賣，可能成交不到或成交價很差' };
+    const sp = ask - bid, mid = (ask + bid) / 2, rel = sp / mid, g = sp <= 2 * tickOf(mid) + 1e-9 || rel <= 0.02 ? 1 : rel <= 0.05 ? 2 : rel <= 0.1 ? 3 : 4;
+    return { g, sp, rel, mid, name: SG_NAME[g], hint: SG_HINT[g] };
+  }
+  const sgTag = (bid, ask) => { const x = spreadGrade(bid, ask); return `<span class="sg g${x.g}">點差${isFinite(x.sp) ? ` ${f0(x.sp, 1)} 點（${pct(x.rel, 1)}）` : ''}・${x.name}</span>`; };
+  // 滑價風險：hi＝點差不建議（>10% 或缺報價）、md＝點差勉強（5～10%）或當日成交 < 10 口、lo＝正常
   const slipOf = o => {
     if (!o) return null;
-    if (!(o.bid > 0 && o.ask > 0 && o.ask >= o.bid)) return { lv: 'hi', sp: NaN, rel: NaN, cost: NaN, thin: true };
-    const sp = o.ask - o.bid, rel = sp / ((o.ask + o.bid) / 2), thin = o.vol !== undefined && !(o.vol >= 10);
-    const lv = (rel >= 0.2 && sp >= 3) || sp >= 30 ? 'hi' : (rel >= 0.1 && sp >= 2) || sp >= 15 || thin ? 'md' : 'lo';
-    return { lv, sp, rel, cost: sp / 2 * M.MULT, thin };
+    const x = spreadGrade(o.bid, o.ask), thin = o.vol !== undefined && !(o.vol >= 10);
+    if (!isFinite(x.sp)) return { lv: 'hi', sp: NaN, rel: NaN, cost: NaN, thin: true, g: 4 };
+    const lv = x.g >= 4 ? 'hi' : x.g === 3 || thin ? 'md' : 'lo';
+    return { lv, sp: x.sp, rel: x.rel, cost: x.sp / 2 * M.MULT, thin, g: x.g };
   };
   const slipName = lv => lv === 'hi' ? '滑價風險高' : '滑價風險中';
-  const slipTxt = o => { const s = slipOf(o); if (!s || s.lv === 'lo') return ''; return isFinite(s.sp) ? `${slipName(s.lv)}：價差 ${f0(s.sp, 1)} 點（${pct(s.rel, 0)}）${s.thin ? '、成交清淡' : ''}，用市價單約多付 ${f0(s.cost)} 元／口` : `${slipName(s.lv)}：缺委買或委賣報價，可能成交不到或成交價很差`; };
+  const slipTxt = o => { const s = slipOf(o); if (!s || s.lv === 'lo') return ''; return isFinite(s.sp) ? `${slipName(s.lv)}：點差 ${f0(s.sp, 1)} 點（${pct(s.rel, 1)}，${SG_NAME[s.g]}）${s.thin ? '、成交清淡' : ''}，用市價單約多付 ${f0(s.cost)} 元／口` : `${slipName(s.lv)}：缺委買或委賣報價，可能成交不到或成交價很差`; };
   const slipTag = o => { const s = slipOf(o); return s && s.lv !== 'lo' ? `<span class="slip ${s.lv}">⚠ ${slipName(s.lv)}</span>` : ''; };
   const FEE_PER_LOT = 35;   // 手續費每口估計（元），各券商不同
   // 權利金報價時點：本機即時模式顯示報價時間，否則為資料日收盤
@@ -1348,7 +1358,7 @@
       return [['原始保證金', `${f0(m.init)} 元（報酬率 <b>${pct(credit * M.MULT / m.init, 1)}</b>）`], ['維持保證金', `${f0(m.maint)} 元`]];
     };
     // 市場報價：收盤委買／委賣與中價；沒有合理報價時說明改用哪種價格
-    const qTxt = (o, ref) => (o && o.bid > 0 && o.ask > 0 ? `委買 ${f0(o.bid, 1)}／委賣 ${f0(o.ask, 1)}` : o && o.settle > 0 ? `收盤缺委買或委賣，參考結算價 ${f0(o.settle, 1)}` : `無市場報價，模型估 ${f0(ref, 1)}`)
+    const qTxt = (o, ref) => (o && o.bid > 0 && o.ask > 0 ? `委買 ${f0(o.bid, 1)}／委賣 ${f0(o.ask, 1)} ${sgTag(o.bid, o.ask)}` : o && o.settle > 0 ? `收盤缺委買或委賣，參考結算價 ${f0(o.settle, 1)}` : `無市場報價，模型估 ${f0(ref, 1)}`)
       + (o ? `<br><small>${pxWhen(R)}・成交 ${f0(o.vol || 0)} 口・未平倉 ${f0(o.oi || 0)} 口</small>${slipTxt(o) ? `<br><small class="down">⚠ ${slipTxt(o)}；建議用限價單掛在中價附近</small>` : ''}` : '');
     // 稅費：期交稅＝權利金 × 50 × 0.1%，手續費依券商不同，以每口約 35 元估
     const costRow = prems => { const fee = prems.reduce((a, p) => a + FEE_PER_LOT + p * M.MULT * 0.001, 0), gross = prems.reduce((a, p) => a + p, 0) * M.MULT;
