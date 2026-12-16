@@ -155,7 +155,7 @@
     // 盤中即時模式（本機版）：權利金改用即時委買賣中價、剩餘時間扣掉今天已過的盤中時間
     const live = liveActive(c);
     let n = live ? liveDays(c.expiry) : Math.max(1, M.tradingDaysBetween(dataDate, c.expiry)), T = n / 252;
-    const strikes = live ? S.liveStr.strikes : c.strikes;
+    const strikes = live ? S.liveMap[c.code].strikes : c.strikes;
     let F = M.impliedForward(strikes); if (!(F > 0)) F = bars[L].c;
     M.fairQuotes(strikes, F);   // 買賣權平價校正（缺邊或過寬的收盤報價）
     const sm = M.smile(strikes, F, T);
@@ -349,7 +349,7 @@
     const list = S.opts.all.filter(c => !settled(c.expiry)), day = M.fmtDate(twNow()) + (twMin() >= 825);
     if ((list.length === S.opts.list.length && S.day === day) || !list.length) return;
     S.day = day; S.opts.list = list;
-    if (!list.some(c => c.code === S.code)) { const old = S.code; S.code = list[0].code; S.liveStr = null; setNote(`${old} 已結算，已切換到 ${list[0].expiry.slice(5).replace('-', '/')} ${list[0].code}。`, true); }
+    if (!list.some(c => c.code === S.code)) { const old = S.code; S.code = list[0].code; S.liveStr = null; S.liveMap = {}; setNote(`${old} 已結算，已切換到 ${list[0].expiry.slice(5).replace('-', '/')} ${list[0].code}。`, true); }
     renderChips(); render();
   }
   setInterval(pruneSettled, 30000);
@@ -370,7 +370,7 @@
     return Math.max(0.02, n);
   }
   // 即時報價有效條件：同契約、同時段、期貨報價未過時、90 秒內抓到，否則一律回到收盤資料
-  function liveActive(c) { const L = S.liveStr; return !!(S.liveMode && S.live && L && L.code === c.code && L.ok && L.sess === inSession() && Date.now() - L.at < 90000); }
+  function liveActive(c) { const L = (S.liveMap || {})[c.code]; return !!(S.liveMode && S.live && L && L.code === c.code && L.ok && L.sess === inSession() && Date.now() - L.at < 90000); }
   // 期貨最近成交時間距現在的秒數（只比時分秒，夜盤跨午夜適用；日期須為今天或昨天）
   function quoteAge(x) {
     const t = twNow(), d = M.fmtDate(t).replace(/-/g, ''), y = new Date(t); y.setDate(y.getDate() - 1);
@@ -420,13 +420,20 @@
         fut: { c: n(fu.CLastPrice), chg: n(fu.CDiff), pct: n(fu.CDiffRate), v: n(fu.CTotalVolume), name: fu.DispCName }
       };
       if (S.liveMode) {
-        const c = S.opts.list.find(x => x.code === S.code);
-        const oj = await (await fetch(`api/liveopt?c=${encodeURIComponent(c.code)}&s=${sess}`, { cache: 'no-store' })).json();
-        const ol = (oj.RtData && oj.RtData.QuoteList) || [];
-        if (!ol.length) throw new Error('未取得選擇權即時報價');
-        if (c.code === S.code) S.liveStr = Object.assign(buildLiveStrikes(c, ol), { sess, at: Date.now(), time: S.live.time });
+        // 除了選定的到期日，轉倉頁用到的兩個到期日也要抓即時報價，才不會一邊即時、一邊昨收
+        const codes = [...new Set([S.code, ...(S.tab === 'hedge' && S.hz === 'roll' && S.rollCodes ? S.rollCodes : [])])], map = {};
+        for (const code of codes) {
+          const c = S.opts.list.find(x => x.code === code); if (!c) continue;
+          try {
+            const oj = await (await fetch(`api/liveopt?c=${encodeURIComponent(c.code)}&s=${sess}`, { cache: 'no-store' })).json();
+            const ol = (oj.RtData && oj.RtData.QuoteList) || [];
+            if (!ol.length) { if (code === S.code) throw new Error('未取得選擇權即時報價'); continue; }
+            map[code] = Object.assign(buildLiveStrikes(c, ol), { sess, at: Date.now(), time: S.live.time });
+          } catch (e) { if (code === S.code) throw e; }
+        }
+        S.liveMap = map; S.liveStr = map[S.code] || null;
       }
-    } catch (e) { S.live = null; S.liveStr = null; S.liveErr = sess ? (e.message || '連線失敗') : ''; }   // 失敗或過時：清除即時資料，回到收盤
+    } catch (e) { S.live = null; S.liveStr = null; S.liveMap = {}; S.liveErr = sess ? (e.message || '連線失敗') : ''; }   // 失敗或過時：清除即時資料，回到收盤
     if (S.R && (S.liveMode || S.R.live)) render(); else { renderQuote(); renderLiveBar(); }
     updateLiveBtn();
   }
@@ -714,9 +721,9 @@
     const S0 = idxNow(R), sell = type === 'C' ? r.cs : r.ps, buy = type === 'C' ? r.cb : r.pb, mid = type === 'C' ? r.cp : r.pp;
     // 開倉：買方付委賣、賣方收委買；平倉：反過來
     const px = open ? (side === 'b' ? buy : sell) : (side === 'b' ? sell : buy);
-    const intr = Math.max(type === 'C' ? S0 - k : k - S0, 0), tv = Math.max(px - intr, 0);
+    const intr = Math.max(type === 'C' ? S0 - k : k - S0, 0), tv = Math.max(mid - intr, 0), slip = Math.abs(px - mid);   // 時間價值用中價算，滑價另外列
     const otm = type === 'C' ? r.otmC : r.otmP, o = r.s[type];
-    return { r, k, px, mid, intr, tv, S0, n: R.n, otm, vol: o.vol || 0, oi: o.oi || 0, est: (type === 'C' ? r.cSrc : r.pSrc) === 'model' };
+    return { r, k, px, mid, intr, tv, slip, S0, n: R.n, otm, vol: o.vol || 0, oi: o.oi || 0, est: (type === 'C' ? r.cSrc : r.pSrc) === 'model' };
   }
   function renderRoll() {
     const box = $('rollOut'); if (!box || !S.opts) return;
@@ -741,6 +748,7 @@
     const entry = +ROLL.entry > 0 ? +ROLL.entry : NaN;
     // 目標履約價：同履約價／同價外距離（依目前指數的 % 距離）／自選
     const pickK = (R, mode) => { const kk = R.rows.filter(r => r.s[type]).map(r => r.k); if (!kk.length) return NaN; const want = mode === 'same' ? K : mode === 'dist' ? idxNow(R) * K / S0 : +ROLL.k2 || K; return kk.reduce((a, b) => Math.abs(b - want) < Math.abs(a - want) ? b : a, kk[0]); };
+    { const rc = [ROLL.code, ROLL.to].join(); if ((!S.rollCodes || S.rollCodes.join() !== rc) && S.liveMode) setTimeout(pollLive, 0); S.rollCodes = [ROLL.code, ROLL.to]; }
     const Rt = rollGet(ROLL.to); if (!Rt) { box.innerHTML = '<p class="muted">目標到期日沒有報價資料。</p>'; return; }
     const ktList = Rt.rows.filter(r => r.s[type]).map(r => r.k), K2 = pickK(Rt, ROLL.mode);
     $('rlK2').innerHTML = ktList.map(k => `<option value="${k}" ${k === K2 ? 'selected' : ''}>${f0(k)}</option>`).join(''); $('rlK2').disabled = ROLL.mode !== 'pick';
@@ -759,8 +767,9 @@
     const legCard = (title, c, l, isOld) => `<div class="hdgm"><div class="hdgt"><h3>${title}</h3><span class="muted">${legTxt(c, l.k)}</span></div>${kv([
       [isOld ? (side === 'b' ? '平倉賣出價' : '平倉買回價') : (side === 'b' ? '買進價（委賣）' : '賣出價（委買）'), `${f0(l.px, 1)} 點${l.est ? '（模型估算）' : ''}＝${f0(l.px * MU * N)} 元`],
       ['內在價值', `${f0(l.intr, 1)} 點${l.intr > 0 ? `（${type === 'C' ? '指數高於' : '指數低於'}履約價，價內）` : '（價外，沒有內在價值）'}`],
-      ['時間價值', `${f0(l.tv, 1)} 點＝${f0(l.tv * MU * N)} 元`],
-      ['剩餘', `${l.n} 個交易日，平均每天時間價值約 ${f0(l.tv / Math.max(1, l.n), 1)} 點`],
+      ['時間價值', `${f0(l.tv, 1)} 點＝${f0(l.tv * MU * N)} 元（用買賣中價 ${f0(l.mid, 1)} 算）`],
+      ['滑價', `${f0(l.slip, 1)} 點＝${f0(l.slip * MU * N)} 元（${isOld ? (side === 'b' ? '賣在委買' : '買在委賣') : (side === 'b' ? '買在委賣' : '賣在委買')}，比中價${isOld === (side === 'b') ? '少拿' : '多付'}）`],
+      ['剩餘', `${nTxt(l.n)} 個交易日，平均每天時間價值約 ${f0(l.tv / Math.max(1, l.n), 1)} 點`],
       ['到期價外機率', otmTxt(l, c)],
       ['成交量', `${f0(l.vol)} 口（未平倉 ${f0(l.oi)}）・整個到期日 ${LIQ_TXT[liqOf(c).lv]}`],
       ...(side === 's' ? [['保證金', isFinite(isOld ? mgOld : mgNew) ? `約 ${f0(isOld ? mgOld : mgNew)} 元（原始）` : '—']] : []),
@@ -769,6 +778,12 @@
     const pay = (k, St) => Math.max(type === 'C' ? St - k : k - St, 0);
     const base = isFinite(entry) ? entry : old.px;
     const scen = [-0.1, -0.05, -0.02, 0, 0.02, 0.05, 0.1].map(m => { const St = S0 * (1 + m); const stay = sg * (pay(K, St) - base) * MU * N; const roll = sg * (old.px - base) * MU * N + sg * (pay(K2, St) - nw.px) * MU * N; return { m, St, stay, roll }; });
+    // 持平時「轉倉 − 不轉倉」拆解（以目前指數為準）：新部位時間價值、舊部位剩下的時間價值、兩邊滑價
+    const tvO = old.mid - pay(K, S0), tvN = nw.mid - pay(K2, S0), slipPts = Math.abs(old.px - old.mid) + Math.abs(nw.px - nw.mid);
+    const dFlat = (-sg * (tvN - tvO) - slipPts) * MU * N;
+    const brk = `<div class="rltips"><p><b>「差別」從哪來？</b>（台指持平時 ${wan(dFlat, 1)} 元）<br>
+      ${(() => { const pm = (v, plus) => (v >= 0) === plus ? '＋' : '−', A = x => f0(Math.abs(x * MU * N)); return side === 's' ? `${pm(tvN, true)} 新部位可以再收的時間價值 <b>${A(tvN)}</b> 元<br>${pm(tvO, false)} 不轉倉時舊部位剩下的時間價值（放到結算也會歸你）<b>${A(tvO)}</b> 元${tvO < 0 ? '（舊部位現在比內在價值還便宜，買回反而省一點）' : ''}<br>` : `${pm(tvN, false)} 新部位要付的時間價值 <b>${A(tvN)}</b> 元<br>${pm(tvO, true)} 舊部位賣掉時拿回的時間價值 <b>${A(tvO)}</b> 元${tvO < 0 ? '（舊部位現在比內在價值還便宜）' : ''}<br>`; })()}− 兩邊的買賣價差（滑價）<b>${f0(slipPts * MU * N)}</b> 元</p>
+      <p class="muted">時間價值以「權利金 − 依目前指數算的內在價值」計算，深度價內的遠月選擇權還會反映遠期價和現在指數的差（台指期正價差時，Put 會比內在價值便宜，看起來時間價值變少甚至是負的）。兩個欄位假設結算時台指在同一點位；履約價都價內或都價外時，每一列的差別都一樣。</p></div>`;
     // 候選：之後各到期日（量夠的）× 同履約價／同價外距離／再往價外一檔
     const cands = [];
     for (const c of later) {
@@ -784,20 +799,21 @@
       if (itm) tips.push(`⚠ 這口 ${TN} 已經<b>價內 ${f0(old.intr)} 點</b>（內在價值 ${f0(inOld)} 元是你目前的帳面虧損來源）。<b>轉倉不會讓虧損消失，只是延後</b>：平倉時這筆內在價值就實現了。只有轉倉後是<b>淨收入</b>、而且新履約價的價外機率夠高才值得轉，否則考慮直接停損。`);
       else if (isFinite(entry) && old.px > entry) tips.push(`⚠ 雖然還是價外，但現在買回要 ${f0(old.px, 1)} 點，比你當初賣的 ${f0(entry, 1)} 點貴（帳面虧損 ${f0((old.px - entry) * MU * N)} 元，通常是台指往你的履約價靠近、或波動率升高）。<b>轉倉等於先認賠這部分</b>，再用新部位收的權利金慢慢賺回；如果你覺得台指還會繼續往不利方向走，轉到更價外的履約價比較安全。`);
       else if (dOld <= 5 || (isFinite(left) && left < 0.2)) tips.push(`✅ 舊部位是價外、只剩 ${f0(old.tv, 1)} 點時間價值${isFinite(left) ? `（當初收的權利金已賺到 ${pct(1 - left, 0)}）` : ''}，大部分時間價值已經收到，<b>可以考慮轉倉</b>。最後幾天價格對台指變動很敏感（Gamma 風險），台指一急動，價外很快變價內；平掉剩的 ${f0(old.tv * MU * N)} 元換取安心通常划算。`);
-      else tips.push(`舊部位還有 ${dOld} 個交易日、${f0(old.tv, 1)} 點時間價值沒收完，<b>不急著轉</b>；賣方通常在剩 3～5 天、或時間價值只剩兩成以下時再轉。`);
+      else tips.push(`舊部位還有 ${nTxt(dOld)} 個交易日、${f0(old.tv, 1)} 點時間價值沒收完，<b>不急著轉</b>；賣方通常在剩 3～5 天、或時間價值只剩兩成以下時再轉。`);
       if (net < 0) tips.push(`⚠ 這樣轉倉要<b>倒貼 ${f0(-net)} 元</b>（買回的錢比新賣的多）：等於花錢延後風險。可以改轉到更遠的到期日或更價外的履約價，讓轉倉變成淨收入。`);
       else tips.push(`這樣轉倉是<b>淨收入 ${f0(net)} 元</b>；新部位每天約收 ${f0(tvDayNew, 1)} 點時間價值（舊部位每天約 ${f0(tvDayOld, 1)} 點）。`);
       if (isFinite(mgNew) && isFinite(mgOld)) tips.push(`保證金從約 ${f0(mgOld)} 元變成約 ${f0(mgNew)} 元${mgNew > mgOld ? `，要多準備 ${f0(mgNew - mgOld)} 元` : ''}。`);
     } else {
-      if (dOld <= 5) tips.push(`舊部位只剩 ${dOld} 個交易日，時間價值剩 ${f0(old.tv, 1)} 點、每天平均掉 ${f0(tvDayOld, 1)} 點，${old.intr > 0 ? '而且已經價內，' : ''}<b>如果還看同一個方向，可以考慮轉倉</b>；不看了就直接平倉。`);
-      else tips.push(`舊部位還有 ${dOld} 個交易日，買方最怕時間價值流失；越接近到期流失越快，一般在剩 1～2 週前就會轉。`);
-      tips.push(`轉倉要付 <b>${f0(-net)} 元</b>：其中內在價值 ${f0(inNew)} 元不會因時間流失，<b>時間價值 ${f0(tvNew)} 元是你買到 ${nw.n} 個交易日的成本</b>，台指不動的話會慢慢歸零。`);
+      if (dOld <= 5) tips.push(`舊部位只剩 ${nTxt(dOld)} 個交易日，時間價值剩 ${f0(old.tv, 1)} 點、每天平均掉 ${f0(tvDayOld, 1)} 點，${old.intr > 0 ? '而且已經價內，' : ''}<b>如果還看同一個方向，可以考慮轉倉</b>；不看了就直接平倉。`);
+      else tips.push(`舊部位還有 ${nTxt(dOld)} 個交易日，買方最怕時間價值流失；越接近到期流失越快，一般在剩 1～2 週前就會轉。`);
+      tips.push(`轉倉要付 <b>${f0(-net)} 元</b>：其中內在價值 ${f0(inNew)} 元不會因時間流失，<b>時間價值 ${f0(tvNew)} 元是你買到 ${nTxt(nw.n)} 個交易日的成本</b>，台指不動的話會慢慢歸零。`);
       if (old.intr > 0) tips.push(`舊部位的內在價值 ${f0(inOld)} 元平倉時會拿回來；${isFinite(realized) ? `這次平倉實現 ${money(realized, 1)}。` : ''}`);
     }
     if (qN.lv === 1) tips.push(`⚠ ${d5(Rt.c)} 成交量很少（${f0(qN.v)} 口），買賣價差大，實際可能成交不到或要讓價，等於先賠滑價。建議改轉到有「推薦」標記的到期日。`);
     if (qO.lv === 1) tips.push(`舊部位的 ${d5(Ro.c)} 量也很少，平倉可能要讓價，建議用限價單。`);
     if (nw.est || old.est) tips.push('部分價格是模型估算（沒有實際委買／委賣報價），實際以下單時報價為準。');
-    box.innerHTML = (ROLL.touched ? '' : '<p class="note warn liqnote" style="margin:0 0 10px">👆 下面是<b>範例部位</b>（賣出 Put），請先在上方改成你手上的選擇權，數字才是你的。</p>') + `
+    const mixed = !!Ro.live !== !!Rt.live || Math.abs(idxNow(Ro) - idxNow(Rt)) > 1;
+    box.innerHTML = (mixed ? `<p class="note warn liqnote" style="margin:0 0 10px">⚠ 舊部位和新部位的報價時間不一樣（${Ro.live ? '舊部位是即時' : '舊部位是收盤'}、${Rt.live ? '新部位是即時' : '新部位是收盤'}），用的指數也不同，<b>轉倉淨收付和情境差別暫時不準</b>。請稍等幾秒讓即時報價更新，或關掉即時重算改用收盤資料比較。</p>` : '') + (ROLL.touched ? '' : '<p class="note warn liqnote" style="margin:0 0 10px">👆 下面是<b>範例部位</b>（賣出 Put），請先在上方改成你手上的選擇權，數字才是你的。</p>') + `
       <div class="hdgms">${legCard('① 現有部位（平倉）', Ro.c, old, true)}${legCard('② 轉到新部位（開倉）', Rt.c, nw, false)}</div>
       <div class="card"><div class="card-h"><h2>轉倉結果</h2><span class="muted">${legTxt(Ro.c, K)} → ${d5(Rt.c)} ${f0(K2)}</span></div>
         ${kv([['平掉舊部位', `${money(closeCash, 1)}（${side === 'b' ? '賣出拿回' : '買回付出'}）`], ['建立新部位', `${money(openCash, 1)}（${side === 'b' ? '買進付出' : '賣出收到'}）`], ['轉倉淨收付', `${money(net, 1)}　${net >= 0 ? '（淨收入）' : '（淨支出）'}`],
@@ -808,7 +824,7 @@
         <div class="rltips">${tips.map(t => `<p>${t}</p>`).join('')}</div></div>
       <div class="card"><div class="card-h"><h2>到期情境：轉倉 vs 不轉倉</h2><span class="muted">總損益（元）${isFinite(entry) ? '，從你的成交均價算' : '，從今天平倉價算（填成交均價會更準）'}</span></div>
         <div class="table-wrap"><table class="cmp hdgtbl"><thead><tr><th>結算時台指</th><th>不轉倉<br><small>${d5(Ro.c)} 結算</small></th><th>轉倉<br><small>${d5(Rt.c)} 結算</small></th><th>差別</th></tr></thead><tbody>${scen.map(x => `<tr><td>${x.m === 0 ? '持平' : (x.m > 0 ? '漲 ' : '跌 ') + Math.round(Math.abs(x.m) * 100) + '%'}<br><small>${f0(x.St)}</small></td><td class="${cls(x.stay)}">${wan(x.stay, 1)}</td><td class="${cls(x.roll)}">${wan(x.roll, 1)}</td><td class="${cls(x.roll - x.stay)}">${wan(x.roll - x.stay, 1)}</td></tr>`).join('')}</tbody></table></div>
-        <p class="note" style="padding:0;margin-top:6px">兩欄都假設結算時台指在同一點位、各放到自己的到期日（轉倉後持有時間更長，台指在新到期日前還可能變動）。選擇權用委買／委賣價（滑價已算進），未計手續費與稅。不構成投資建議。</p></div>
+        ${brk}<p class="note" style="padding:0;margin-top:6px">兩欄都假設結算時台指在同一點位、各放到自己的到期日（轉倉後持有時間更長，台指在新到期日前還可能變動）。選擇權用委買／委賣價（滑價已算進），未計手續費與稅。不構成投資建議。</p></div>
       <div class="card"><div class="card-h"><h2>可以轉去哪？</h2><span class="muted">${legTxt(Ro.c, K)} 的轉倉候選（只列成交量普通以上的到期日），點一列套用</span></div>
         <div class="table-wrap"><table class="cmp rlcand"><thead><tr><th>到期</th><th>履約價</th><th>${side === 's' ? '賣出價' : '買進價'}</th><th>轉倉淨收付</th><th>時間價值<br><small>每天</small></th><th>價外機率</th><th>量</th></tr></thead><tbody>${cands.map(x => `<tr data-to="${x.c.code}" data-k="${x.k}" class="${x.on ? 'on' : ''}"><td>${d5(x.c)}${P.rec.has(x.c.code) ? ' <b class="rec">推薦</b>' : ''}<br><small>${daysLeft(x.c.expiry)} 天</small></td><td>${f0(x.k)}${x.k === K ? '<br><small>同履約價</small>' : ''}</td><td>${f0(x.l.px, 1)}</td><td class="${cls(x.nc)}">${wan(x.nc, 1)}</td><td>${f0(x.l.tv, 1)}<br><small>${f0(x.tvd, 1)}</small></td><td>${pct(x.l.otm, 0)}</td><td>${LIQ_TXT[x.q.lv]}</td></tr>`).join('')}</tbody></table></div></div>`;
   }
