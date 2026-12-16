@@ -764,11 +764,13 @@
     const kv = rows => `<div class="rows">${rows.map(([a, b]) => `<span>${a}</span><span>${b}</span>`).join('')}</div>`;
     const money = (v, plus) => isFinite(v) ? `<b class="${cls(v)}">${plus && v > 0 ? '+' : ''}${f0(v)} 元</b>` : '—';
     const otmTxt = (l, c) => isFinite(l.otm) ? `${pct(l.otm, 0)}（${side === 's' ? '賣方到期歸零、全收權利金的機率' : '買方到期一毛不剩的機率'}）` : '—';
+    // 滑價很大：單邊買賣價差的一半 ≥ 30 點，或 ≥ 中價的 5%，或沒有實際報價
+    const bigSlip = l => l.slip >= 30 || (l.mid > 0 && l.slip / l.mid >= 0.05) || l.est;
     const legCard = (title, c, l, isOld) => `<div class="hdgm"><div class="hdgt"><h3>${title}</h3><span class="muted">${legTxt(c, l.k)}</span></div>${kv([
       [isOld ? (side === 'b' ? '平倉賣出價' : '平倉買回價') : (side === 'b' ? '買進價（委賣）' : '賣出價（委買）'), `${f0(l.px, 1)} 點${l.est ? '（模型估算）' : ''}＝${f0(l.px * MU * N)} 元`],
       ['內在價值', `${f0(l.intr, 1)} 點${l.intr > 0 ? `（${type === 'C' ? '指數高於' : '指數低於'}履約價，價內）` : '（價外，沒有內在價值）'}`],
       ['時間價值', `${f0(l.tv, 1)} 點＝${f0(l.tv * MU * N)} 元（用買賣中價 ${f0(l.mid, 1)} 算）`],
-      ['滑價', `${f0(l.slip, 1)} 點＝${f0(l.slip * MU * N)} 元（${isOld ? (side === 'b' ? '賣在委買' : '買在委賣') : (side === 'b' ? '買在委賣' : '賣在委買')}，比中價${isOld === (side === 'b') ? '少拿' : '多付'}）`],
+      ['滑價', `${bigSlip(l) ? '<b class="down">⚠ 滑價很大</b> ' : ''}${f0(l.slip, 1)} 點＝${f0(l.slip * MU * N)} 元（${isOld ? (side === 'b' ? '賣在委買' : '買在委賣') : (side === 'b' ? '買在委賣' : '賣在委買')}，比中價${isOld === (side === 'b') ? '少拿' : '多付'}）`],
       ['剩餘', `${nTxt(l.n)} 個交易日，平均每天時間價值約 ${f0(l.tv / Math.max(1, l.n), 1)} 點`],
       ['到期價外機率', otmTxt(l, c)],
       ['成交量', `${f0(l.vol)} 口（未平倉 ${f0(l.oi)}）・整個到期日 ${LIQ_TXT[liqOf(c).lv]}`],
@@ -809,6 +811,7 @@
       tips.push(`轉倉要付 <b>${f0(-net)} 元</b>：其中內在價值 ${f0(inNew)} 元不會因時間流失，<b>時間價值 ${f0(tvNew)} 元是你買到 ${nTxt(nw.n)} 個交易日的成本</b>，台指不動的話會慢慢歸零。`);
       if (old.intr > 0) tips.push(`舊部位的內在價值 ${f0(inOld)} 元平倉時會拿回來；${isFinite(realized) ? `這次平倉實現 ${money(realized, 1)}。` : ''}`);
     }
+    { const sp = (old.slip + nw.slip) * MU * N, share = tvN > 0 ? (old.slip + nw.slip) / tvN : Infinity; if (bigSlip(old) || bigSlip(nw) || share >= 0.3) tips.unshift(`<span class="down"><b>⚠ 滑價很大</b>：這次轉倉光是兩邊的買賣價差就約 <b>${f0(old.slip + nw.slip, 1)} 點＝${f0(sp)} 元</b>${isFinite(share) && tvN > 0 ? `，吃掉新部位時間價值的 <b>${pct(share, 0)}</b>` : ''}（${[bigSlip(old) ? `舊部位 ${f0(old.slip, 1)} 點` : '', bigSlip(nw) ? `新部位 ${f0(nw.slip, 1)} 點` : ''].filter(Boolean).join('、') || '兩邊合計偏大'}）。深度價內或量少的合約常這樣，建議掛限價單在中價附近慢慢等成交，不要用市價單${daysLeft(Ro.c.expiry) < 1 ? '；舊部位今天到期，也可以不買回、直接讓它在 13:30 結算（用結算價現金交割，沒有買賣價差）' : ''}。</span>`); }
     if (qN.lv === 1) tips.push(`⚠ ${d5(Rt.c)} 成交量很少（${f0(qN.v)} 口），買賣價差大，實際可能成交不到或要讓價，等於先賠滑價。建議改轉到有「推薦」標記的到期日。`);
     if (qO.lv === 1) tips.push(`舊部位的 ${d5(Ro.c)} 量也很少，平倉可能要讓價，建議用限價單。`);
     if (nw.est || old.est) tips.push('部分價格是模型估算（沒有實際委買／委賣報價），實際以下單時報價為準。');
