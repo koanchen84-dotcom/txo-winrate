@@ -210,6 +210,12 @@ const M = (() => {
     const lf0 = lf.find(r => r.TypeOfTraders === '0'), lf1 = lf.find(r => r.TypeOfTraders === '1');
     if (lf0) out.largeFut = { top10Net: num(lf0.Top10Buy) - num(lf0.Top10Sell), top5Net: num(lf0.Top5Buy) - num(lf0.Top5Sell), oi: num(lf0.OIOfMarket),
       top10NetInst: lf1 ? num(lf1.Top10Buy) - num(lf1.Top10Sell) : NaN };
+    // 選擇權大額交易人：SettlementMonth 999999＝全部到期、6666xx＝週選、yyyymm＝月選；Call／Put 分開
+    const lo = (raw.largeOpt || []), pickLO = (cp, t, mon) => lo.find(r => r.CallPut === cp && r.TypeOfTraders === t && String(r.SettlementMonth).startsWith(mon));
+    const net10 = r => r ? num(r.Top10Buy) - num(r.Top10Sell) : NaN, net5 = r => r ? num(r.Top5Buy) - num(r.Top5Sell) : NaN;
+    const c0 = pickLO('買權', '0', '9999'), p0 = pickLO('賣權', '0', '9999');
+    if (c0 && p0) out.largeOpt = { date: ymd(c0.Date), call10: net10(c0), put10: net10(p0), call5: net5(c0), put5: net5(p0), callOI: num(c0.OIOfMarket), putOI: num(p0.OIOfMarket),
+      call10Inst: net10(pickLO('買權', '1', '9999')), put10Inst: net10(pickLO('賣權', '1', '9999')) };
     // 加權指數
     const tw = (raw.twseIndex || []).map(r => {
       const d = String(r.Date); const y = +d.slice(0, d.length - 4) + 1911;
