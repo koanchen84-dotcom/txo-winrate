@@ -143,7 +143,7 @@ const Charts = (() => {
       if (s.P) { ctx.fillStyle = COL.put; ctx.fillRect(x - bw / 2, mid, bw, Yp(s.P.oi) - mid); }
     });
     const vline = (k, col, label, yTxt) => { if (!(k >= kLo && k <= kHi)) return; const x = X(k); ctx.strokeStyle = col; ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.moveTo(x, top); ctx.lineTo(x, bot); ctx.stroke(); ctx.setLineDash([]); ctx.fillStyle = col; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic'; ctx.fillText(label, Math.min(w - 50, Math.max(50, x)), yTxt); };
-    vline(F, '#fff', '遠期 ' + fmt(F), 12);
+    vline(F, '#fff', '市場預估 ' + fmt(F), 12);
     // 最大痛點標籤放上方；與遠期標籤太近時換到第二行，避免重疊
     if (marks.maxPain) vline(marks.maxPain, COL.purple, '最大痛點 ' + fmt(marks.maxPain), Math.abs(X(marks.maxPain) - X(F)) < 110 ? 25 : 12);
     ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic'; ctx.fillStyle = COL.call; ctx.fillText('Call 牆 ' + fmt(marks.callWall) + '（' + fmt(marks.callWallOI) + '口）', left, top + 10);
@@ -182,7 +182,7 @@ const Charts = (() => {
     if (pts.length) { poly(pts, null, 0, 'rgba(255,183,43,.13)'); poly(pts, COL.gold, 2); }
     if (mk.length) poly(mk, COL.blue, 1.5);
     const vl = (S, col, label, y) => { if (!(S > lo && S < hi)) return; ctx.strokeStyle = col; ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.moveTo(X(S), top); ctx.lineTo(X(S), bot); ctx.stroke(); ctx.setLineDash([]); ctx.fillStyle = col; ctx.textAlign = 'center'; ctx.fillText(label, Math.min(w - 45, Math.max(45, X(S))), y); };
-    vl(dist.F, '#fff', '遠期 ' + fmt(dist.F), 11);
+    vl(dist.F, '#fff', '市場預估 ' + fmt(dist.F), 11);
     if (marks.sp) vl(marks.sp, COL.put, 'SP ' + fmt(marks.sp), 24);
     if (marks.sc) vl(marks.sc, COL.call, 'SC ' + fmt(marks.sc), 24);
     bindHover(cv, e => {
