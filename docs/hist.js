@@ -126,10 +126,13 @@ const Hist = (() => {
     trades.sort((a, b) => a.e - b.e || a.d - b.d);
     if (!trades.length) return { trades, n: 0 };
     const pn = trades.map(t => t.pnl), n = pn.length, mean = pn.reduce((a, b) => a + b, 0) / n;
-    const sd = Math.sqrt(pn.reduce((a, b) => a + (b - mean) ** 2, 0) / Math.max(1, n - 1)), dd = Math.sqrt(pn.reduce((a, b) => a + Math.min(b, 0) ** 2, 0) / n);
+    // 交易員常用指標：平均賺／平均賠、獲利因子（總賺 ÷ 總賠）、最長連續虧損
+    const gains = pn.filter(x => x > 0), losses = pn.filter(x => x < 0), sumG = gains.reduce((a, b) => a + b, 0), sumL = -losses.reduce((a, b) => a + b, 0);
+    const avgWin = gains.length ? sumG / gains.length : NaN, avgLoss = losses.length ? sumL / losses.length : NaN;
+    let run = 0, streak = 0; pn.forEach(x => { run = x < 0 ? run + 1 : 0; streak = Math.max(streak, run); });
     let cum = 0, peak = 0, mdd = 0; const curve = trades.map(t => { cum += t.pnl; peak = Math.max(peak, cum); mdd = Math.min(mdd, cum - peak); return { e: t.e, cum }; });
     const sorted = pn.slice().sort((a, b) => a - b);
-    return { trades, n, win: pn.filter(x => x > 0).length / n, mean, med: sorted[Math.floor(n / 2)], total: cum, worst: sorted[0], best: sorted[n - 1], mdd, sharpe: sd > 0 ? mean / sd : NaN, sortino: dd > 0 ? mean / dd : NaN, breach: trades.filter(t => t.breach).length / n, stopped: trades.filter(t => t.stop).length / n, saved: trades.reduce((a, t) => a + (t.stop ? t.pnl - t.holdPnl : 0), 0), holdTotal: trades.reduce((a, t) => a + t.holdPnl, 0), avgCredit: trades.reduce((a, t) => a + t.credit, 0) / n, curve, from: trades[0].e, to: trades[n - 1].e };
+    return { trades, n, win: pn.filter(x => x > 0).length / n, mean, med: sorted[Math.floor(n / 2)], total: cum, worst: sorted[0], best: sorted[n - 1], mdd, avgWin, avgLoss, pf: sumL > 0 ? sumG / sumL : NaN, beWin: avgLoss / (avgWin + avgLoss), streak, breach: trades.filter(t => t.breach).length / n, stopped: trades.filter(t => t.stop).length / n, saved: trades.reduce((a, t) => a + (t.stop ? t.pnl - t.holdPnl : 0), 0), holdTotal: trades.reduce((a, t) => a + t.holdPnl, 0), avgCredit: trades.reduce((a, t) => a + t.credit, 0) / n, curve, from: trades[0].e, to: trades[n - 1].e };
   }
   return { load, ivStats, backtest, grid, DTES, DELTAS, STOPS, ds, ready: () => !!D, gen: () => D && D.gen, MULT };
 })();

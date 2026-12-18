@@ -260,7 +260,7 @@ const Charts = (() => {
     s += seg(v => v >= 0, COL.up) + seg(v => v < 0, COL.down);
     // 損益兩平與履約價
     (opts.be || []).forEach(b => { if (b > lo && b < hi) s += `<line x1="${X(b)}" x2="${X(b)}" y1="${pt}" y2="${H - pb}" stroke="${COL.gold}" stroke-dasharray="3 3"/><text x="${X(b)}" y="${H - 8}" text-anchor="middle" font-size="10" fill="${COL.gold}">${fmt(b)}</text>`; });
-    s += `<line x1="${X(dist.F)}" x2="${X(dist.F)}" y1="${pt}" y2="${H - pb}" stroke="#fff" stroke-opacity=".5"/><text x="${X(dist.F)}" y="11" text-anchor="middle" font-size="10" fill="#c3cad5">遠期 ${fmt(dist.F)}</text>`;
+    s += `<line x1="${X(dist.F)}" x2="${X(dist.F)}" y1="${pt}" y2="${H - pb}" stroke="#fff" stroke-opacity=".5"/><text x="${X(dist.F)}" y="11" text-anchor="middle" font-size="10" fill="#c3cad5">市場預估 ${fmt(dist.F)}</text>`;
     s += `<text x="${W - pr}" y="22" text-anchor="end" font-size="10" fill="${COL.up}">圖內最大獲利 ${fmt(yMax, 1)}</text>`;
     return svgEl(`0 0 ${W} ${H}`, s, 'class="payoff" width="100%"');
   }
