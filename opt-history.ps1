@@ -64,6 +64,29 @@ function Convert-OptMonth([string]$Text) {
     return '{"atm":[' + ($atm -join ',') + '],"q":[' + ($q -join ',') + ']}'
 }
 
+# 月下載頁不能用時的備援：把開放資料 API 的每日行情存成 cache/opthist/day_yyyyMMdd.json，逐日累積（到期日取自同一天的官方 Delta 檔）
+function Save-OptDay {
+    try {
+        $api = 'https://openapi.taifex.com.tw/v1/'
+        $o = Get-CachedText 'DailyMarketReportOpt' ($api + 'DailyMarketReportOpt') 60
+        $dl = Get-CachedText 'DailyOptionsDelta' ($api + 'DailyOptionsDelta') 60 -Expect '(?m)(^TXO,|"Contract":"TXO")'
+        if (-not $o -or -not $dl) { return }
+        $keys = 'Date','Contract','ContractMonth(Week)','StrikePrice','CallPut','Open','High','Low','Close','Volume','SettlementPrice','OpenInterest','BestBid','BestAsk','HistoricalHigh','HistoricalLow','TradingHalt','TradingSession'
+        $rows = @((Normalize-Dataset $o $keys @('"Contract":"TXO"', '"TradingSession":"一般"') { param($f) $f[1] -eq 'TXO' -and $f[17] -eq '一般' }) | ConvertFrom-Json | ForEach-Object { $_ })
+        $dr = @((Normalize-Dataset $dl @('Contract','CallPut','ContractMonth(Week)','StrikePrice','Delta','ContractSettlementDay') @('"Contract":"TXO"') { param($f) $f[0] -eq 'TXO' }) | ConvertFrom-Json | ForEach-Object { $_ })
+        $exp = @{}; foreach ($r in $dr) { $exp["$($r.'ContractMonth(Week)')".Trim()] = "$($r.ContractSettlementDay)".Trim() }
+        $day = "$($rows[0].Date)"; if ($day -notmatch '^\d{8}$') { return }
+        $dt = $day.Substring(0, 4) + '/' + $day.Substring(4, 2) + '/' + $day.Substring(6, 2)
+        $csv = foreach ($r in $rows) {
+            $c = "$($r.'ContractMonth(Week)')".Trim(); $e = $exp[$c]; if (-not $e -or "$($r.Date)" -ne $day) { continue }
+            "$dt,TXO,$c,$($r.StrikePrice),$($r.CallPut),,,,,$($r.Volume),$($r.SettlementPrice),,$($r.BestBid),$($r.BestAsk),,,,一般,,,$e"
+        }
+        if (@($csv).Count -lt 100) { Write-Log "選擇權每日備援：$day 資料不足，略過"; return }
+        Save-Text (Join-Path $script:OptHistDir "day_$day.json") (Convert-OptMonth ($csv -join "`n"))
+        Write-Log "選擇權每日備援：已存 $day（$(@($csv).Count) 筆）"
+    } catch { Write-Log "選擇權每日備援失敗：$($_.Exception.Message)" }
+}
+
 # 最後結算價（期交所查詢頁，依年月區間）
 function Get-OptFsp([datetime]$From, [datetime]$To) {
     $body = "commodityIds=2&start_year=$($From.Year)&start_month=$($From.Month.ToString('00'))&end_year=$($To.Year)&end_month=$($To.Month.ToString('00'))&button=%E9%80%81%E5%87%BA%E6%9F%A5%E8%A9%A2"
@@ -75,6 +98,15 @@ function Get-OptFsp([datetime]$From, [datetime]$To) {
         }
         Write-Log "最後結算價 $($map.Count) 筆（$($From.ToString('yyyy/MM'))～$($To.ToString('yyyy/MM'))）"
     } catch { Write-Log "最後結算價下載失敗：$($_.Exception.Message)" }
+    if (-not $map.Count) {   # 備援：開放資料 API 只有最近一次結算，每天抓就能累積
+        try {
+            $t = Get-CachedText 'FspIndexOpt' 'https://openapi.taifex.com.tw/v1/FinalSettlementPriceIndexOptions' 60
+            foreach ($r in ((Normalize-Dataset $t @('TheFinalSettlementDay','Contract','ContractName','ContractDeliveryMonth','TheFinalSettlementPrice') @('"Contract":"TXO"') { param($f) $f[1] -eq 'TXO' }) | ConvertFrom-Json | ForEach-Object { $_ })) {
+                $v = ConvertTo-Num "$($r.TheFinalSettlementPrice)"; if ($v -gt 0) { $map["$($r.ContractDeliveryMonth)".Trim()] = $v }
+            }
+            Write-Log "最後結算價改用開放資料 API：$($map.Count) 筆"
+        } catch { Write-Log "最後結算價備援失敗：$($_.Exception.Message)" }
+    }
     return $map
 }
 
@@ -83,11 +115,13 @@ function Build-OptHistory([int]$Months = 13) {
     try {
         if (-not (Test-Path $script:OptHistDir)) { New-Item -ItemType Directory -Path $script:OptHistDir | Out-Null }
         $now = Get-TwNow; $cur = Get-Date -Year $now.Year -Month $now.Month -Day 1 -Hour 0 -Minute 0 -Second 0
+        Save-OptDay
         $parts = New-Object System.Collections.Generic.List[string]
         for ($i = $Months; $i -ge 0; $i--) {
             $m = $cur.AddMonths(-$i); $f = Join-Path $script:OptHistDir ($m.ToString('yyyyMM') + '.json')
             if ($i -gt 0 -and (Test-Path $f)) { $parts.Add((Read-Text $f)); continue }   # 過去月份：已存檔就不重抓
-            $raw = Get-OptMonthRaw $m; if (-not $raw) { continue }
+            $raw = Get-OptMonthRaw $m
+            if (-not $raw) { foreach ($x in (Get-ChildItem $script:OptHistDir -Filter "day_$($m.ToString('yyyyMM'))*.json" | Sort-Object Name)) { $parts.Add((Read-Text $x.FullName)) }; continue }
             $sum = Convert-OptMonth $raw
             if ($i -gt 0) { Save-Text $f $sum }   # 當月尚未結束，不存檔（每次重抓）
             $parts.Add($sum)

@@ -13,14 +13,14 @@ function Write-Log($msg) { Write-Host ("[{0}] {1}" -f (Get-Date -Format 'HH:mm:s
 
 function Get-TwNow { [System.TimeZoneInfo]::ConvertTimeBySystemTimeZoneId([datetime]::UtcNow, $(if ($IsLinux -or $IsMacOS) { 'Asia/Taipei' } else { 'Taipei Standard Time' })) }
 
-# 網站要求真人驗證（Cloudflare challenge）時不繞過、不重試：30 分鐘內不再連該主機，改用期交所開放資料 API
+# 網站拒絕連線（HTTP 403，含真人驗證）時不繞過、不重試：30 分鐘內不再連該主機，改用其他來源
 $script:Blocked = @{}
 $script:NetErrors = New-Object System.Collections.Generic.List[string]   # 供排程失敗時回報原因
 function Test-Blocked([string]$Url) { $h = ([uri]$Url).Host; return $script:Blocked.ContainsKey($h) -and ((Get-Date) - $script:Blocked[$h]).TotalMinutes -lt 30 }
 
 function Get-Bytes([string]$Url, [string]$PostBody = $null) {
     $h = ([uri]$Url).Host
-    if (Test-Blocked $Url) { throw "$h 要求真人驗證，暫停連線" }
+    if (Test-Blocked $Url) { throw "$h 拒絕連線，暫停重試" }
     $wc = New-Object System.Net.WebClient
     $wc.Headers.Add('User-Agent', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) TXO-Analyzer')
     try {
@@ -37,7 +37,7 @@ function Get-Bytes([string]$Url, [string]$PostBody = $null) {
         if ($e -and $e.Response) { $code = [int]$e.Response.StatusCode; $cf = "$($e.Response.Headers['cf-mitigated'])" }
         $msg = "$h HTTP $code $cf $(if (-not $code) { $_.Exception.Message })".Trim()
         if (-not $script:NetErrors.Contains($msg)) { $script:NetErrors.Add($msg) }
-        if ($cf -eq 'challenge') { $script:Blocked[$h] = Get-Date; Write-Log "$h 要求真人驗證（HTTP $code），改用其他來源" }
+        if ($code -eq 403) { $script:Blocked[$h] = Get-Date; Write-Log "$h 拒絕連線（HTTP 403 $cf），改用其他來源" }
         throw
     } finally { $wc.Dispose() }
 }

@@ -24,4 +24,14 @@ Write-Log "TXO 筆數 $optCount、TX 日資料筆數 $futCount"
 foreach ($k in 'deltaCsv":"TXO', 'instOpt":[{', 'largeOpt":[{', 'instFut":[{', 'pcr":[') { if ($json.IndexOf($k) -lt 0) { Write-Log "警告：$($k.Split('"')[0]) 資料缺漏（網頁將以推算值替代）" } }
 # 公開的執行摘要看得到原因（GitHub 註解）
 if ($env:GITHUB_ACTIONS) { foreach ($m in ($script:NetErrors | Select-Object -Unique -First 8)) { Write-Host "::warning::$($m -replace '[\r\n]+', ' ')" } }
-if ($optCount -lt 100 -or $futCount -lt 70) { if ($env:GITHUB_ACTIONS) { Write-Host "::error::資料不足：TXO $optCount 筆、TX $futCount 筆" }; throw '資料不足，停止發佈' }
+if ($optCount -lt 100 -or $futCount -lt 70) {
+    if (-not $env:GITHUB_ACTIONS) { throw '資料不足，停止發佈' }
+    # 期交所拒絕雲端主機時：沿用網站上最後一份正確資料，讓程式更新仍能上線（網頁會顯示資料日期）
+    Write-Host "::warning::資料不足（TXO $optCount 筆），沿用網站上最後一份資料"
+    $repo = $env:GITHUB_REPOSITORY.Split('/')
+    $old = Get-Bytes "https://$($repo[0]).github.io/$($repo[1])/data/market.json?t=$([DateTime]::UtcNow.Ticks)"
+    $oldText = $script:Utf8.GetString($old).TrimStart([char]0xFEFF)
+    if (([regex]::Matches($oldText, '"Contract":"TXO"')).Count -lt 100) { Write-Host '::error::網站上的舊資料也不完整'; throw '資料不足，停止發佈' }
+    Save-Text (Join-Path $out 'market.json') $oldText
+    Save-Text (Join-Path $out 'market.js') ('window.MARKET_DATA=' + $oldText + ';')
+}
