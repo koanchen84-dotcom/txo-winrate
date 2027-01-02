@@ -19,7 +19,7 @@ function Get-OptMonthRaw([datetime]$Month) {
             if ($txt -notmatch '^\s*\S*交易日期') { throw "內容格式不符（$($txt.Length) chars）" }
             Write-Log "選擇權歷史 $($Month.ToString('yyyy/MM')) 下載 $([math]::Round($txt.Length / 1MB, 1)) MB"
             return $txt
-        } catch { Write-Log "選擇權歷史 $($Month.ToString('yyyy/MM')) 第 $try 次失敗：$($_.Exception.Message)"; Start-Sleep -Seconds (3 * $try) }
+        } catch { Write-Log "選擇權歷史 $($Month.ToString('yyyy/MM')) 第 $try 次失敗：$($_.Exception.Message)"; if (Test-Blocked 'https://www.taifex.com.tw/') { break }; Start-Sleep -Seconds (3 * $try) }
     }
     return ''
 }

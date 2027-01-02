@@ -13,7 +13,14 @@ function Write-Log($msg) { Write-Host ("[{0}] {1}" -f (Get-Date -Format 'HH:mm:s
 
 function Get-TwNow { [System.TimeZoneInfo]::ConvertTimeBySystemTimeZoneId([datetime]::UtcNow, $(if ($IsLinux -or $IsMacOS) { 'Asia/Taipei' } else { 'Taipei Standard Time' })) }
 
+# 網站要求真人驗證（Cloudflare challenge）時不繞過、不重試：30 分鐘內不再連該主機，改用期交所開放資料 API
+$script:Blocked = @{}
+$script:NetErrors = New-Object System.Collections.Generic.List[string]   # 供排程失敗時回報原因
+function Test-Blocked([string]$Url) { $h = ([uri]$Url).Host; return $script:Blocked.ContainsKey($h) -and ((Get-Date) - $script:Blocked[$h]).TotalMinutes -lt 30 }
+
 function Get-Bytes([string]$Url, [string]$PostBody = $null) {
+    $h = ([uri]$Url).Host
+    if (Test-Blocked $Url) { throw "$h 要求真人驗證，暫停連線" }
     $wc = New-Object System.Net.WebClient
     $wc.Headers.Add('User-Agent', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) TXO-Analyzer')
     try {
@@ -24,6 +31,14 @@ function Get-Bytes([string]$Url, [string]$PostBody = $null) {
         }
         if ($Url -like '*openapi.taifex*') { $wc.Headers.Add('Accept', 'application/json, text/csv;q=0.9, */*;q=0.5') }
         return $wc.DownloadData($Url)
+    } catch {
+        $e = $_.Exception; while ($e -and $e -isnot [System.Net.WebException]) { $e = $e.InnerException }
+        $code = ''; $cf = ''
+        if ($e -and $e.Response) { $code = [int]$e.Response.StatusCode; $cf = "$($e.Response.Headers['cf-mitigated'])" }
+        $msg = "$h HTTP $code $cf $(if (-not $code) { $_.Exception.Message })".Trim()
+        if (-not $script:NetErrors.Contains($msg)) { $script:NetErrors.Add($msg) }
+        if ($cf -eq 'challenge') { $script:Blocked[$h] = Get-Date; Write-Log "$h 要求真人驗證（HTTP $code），改用其他來源" }
+        throw
     } finally { $wc.Dispose() }
 }
 
@@ -66,12 +81,13 @@ function Get-CachedText([string]$Name, [string]$Url, [int]$MaxAgeMin = 20, [swit
             Start-Sleep -Milliseconds (800 * $try)
             $txt = $script:Utf8.GetString((Get-Bytes $Url))
             if ($txt.Length -gt 0 -and $txt[0] -eq [char]0xFEFF) { $txt = $txt.Substring(1) }
-            if ($txt -notmatch $Expect) { throw "內容格式不符（$($txt.Length) chars）: $($txt.Substring(0, [math]::Min(80, $txt.Length)) -replace '\s+', ' ')" }
+            if ($txt -notmatch $Expect) { $script:NetErrors.Add("$Name 回應不是資料（$($txt.Length) chars）：$(([regex]::Match($txt, '(?is)<title>(.*?)</title>')).Groups[1].Value)"); throw "內容格式不符（$($txt.Length) chars）: $($txt.Substring(0, [math]::Min(80, $txt.Length)) -replace '\s+', ' ')" }
             Save-Text $f $txt
             Write-Log "下載 $Name ($($txt.Length) chars)"
             return $txt
         } catch {
             Write-Log "下載失敗 $Name 第 $try 次 : $($_.Exception.Message)"
+            if (Test-Blocked $Url) { break }
             if ($try -lt 4) { Start-Sleep -Seconds (3 * $try) }
         }
     }
@@ -190,6 +206,7 @@ function Get-DownCsv([string]$Name, [string]$Url, [string]$Body, [int]$MaxAgeMin
             return $txt
         } catch {
             Write-Log "下載失敗 $Name 第 $try 次 : $($_.Exception.Message)"
+            if (Test-Blocked $Url) { break }
             if ($try -lt 3) { Start-Sleep -Seconds (2 * $try) }
         }
     }
@@ -209,6 +226,7 @@ function Get-WebText([string]$Name, [string]$Url, [string]$Expect, [int]$MaxAgeM
             return $txt
         } catch {
             Write-Log "下載失敗 $Name 第 $try 次 : $($_.Exception.Message)"
+            if (Test-Blocked $Url) { break }
             if ($try -lt 3) { Start-Sleep -Seconds (2 * $try) }
         }
     }
@@ -226,6 +244,7 @@ function Has-Rows([string]$Json, [int]$Min = 1) { return ([regex]::Matches($Json
 function Get-SameDayOpt([string[]]$KOpt) {
     $now = Get-TwNow
     for ($i = 0; $i -le 7; $i++) {
+        if (Test-Blocked 'https://www.taifex.com.tw/') { return $null }
         $d = $now.Date.AddDays(-$i)
         if ($d.DayOfWeek -in 'Saturday', 'Sunday') { continue }
         if ($i -eq 0 -and ($now.Hour * 60 + $now.Minute) -lt 900) { continue }

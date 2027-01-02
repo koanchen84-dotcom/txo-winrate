@@ -22,4 +22,6 @@ $optCount = ([regex]::Matches($json, '"Contract":"TXO"')).Count
 $futCount = ([regex]::Matches($json, ',TX,')).Count
 Write-Log "TXO 筆數 $optCount、TX 日資料筆數 $futCount"
 foreach ($k in 'deltaCsv":"TXO', 'instOpt":[{', 'largeOpt":[{', 'instFut":[{', 'pcr":[') { if ($json.IndexOf($k) -lt 0) { Write-Log "警告：$($k.Split('"')[0]) 資料缺漏（網頁將以推算值替代）" } }
-if ($optCount -lt 100 -or $futCount -lt 70) { throw '資料不足，停止發佈' }
+# 公開的執行摘要看得到原因（GitHub 註解）
+if ($env:GITHUB_ACTIONS) { foreach ($m in ($script:NetErrors | Select-Object -Unique -First 8)) { Write-Host "::warning::$($m -replace '[\r\n]+', ' ')" } }
+if ($optCount -lt 100 -or $futCount -lt 70) { if ($env:GITHUB_ACTIONS) { Write-Host "::error::資料不足：TXO $optCount 筆、TX $futCount 筆" }; throw '資料不足，停止發佈' }
